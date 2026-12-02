@@ -22,8 +22,12 @@ begin
   insert into private.lagercup_events(slug,state) values(slug,jsonb_set(private.lagercup_recalculate(private.lagercup_seed_state()),'{event,slug}',to_jsonb(slug)));
   insert into public.lagercup_public_snapshots(slug,snapshot)
     select e.slug,private.lagercup_project(e.state,e.revision,e.updated_at) from private.lagercup_events e where e.slug=slug;
+  insert into private.lagercup_organizer_secrets(slug,pin_hash) values(slug,extensions.crypt('synthetic-pin',extensions.gen_salt('bf')));
   perform set_config('request.jwt.claims',jsonb_build_object('sub',staff,'role','authenticated')::text,true);
   perform set_config('role','authenticated',true);
+  if not public.lagercup_verify_organizer_pin('synthetic-pin',slug) then raise exception 'Correct organizer PIN rejected'; end if;
+  if public.lagercup_verify_organizer_pin('wrong',slug) or public.lagercup_verify_organizer_pin(null,slug) then raise exception 'Wrong organizer PIN accepted'; end if;
+  if has_table_privilege('authenticated','private.lagercup_organizer_secrets','SELECT') then raise exception 'PIN hashes exposed'; end if;
   s:=public.lagercup_admin_state(slug); pub:=public.lagercup_public_state(slug);
   if jsonb_array_length(s->'players')<>24 or jsonb_array_length(s->'matches')<>12 or s#>'{summary,totals}'<>'{"ressaca":0,"cachaca":0}'::jsonb then raise exception 'Initial composition/score invalid'; end if;
   if (select count(distinct value->>'id') from jsonb_array_elements(s->'players'))<>24 then raise exception 'Duplicate player identifiers'; end if;
@@ -70,6 +74,9 @@ begin
   end loop;
   -- Even an authenticated user spoofing user_metadata cannot read or mutate drafts.
   perform set_config('request.jwt.claims',jsonb_build_object('sub',outsider,'role','authenticated','user_metadata',jsonb_build_object('role','admin'))::text,true);
+  denied:=false;
+  begin perform public.lagercup_verify_organizer_pin('synthetic-pin',slug); exception when insufficient_privilege then denied:=true; end;
+  if not denied then raise exception 'Non-admin PIN verification accepted'; end if;
   denied:=false; begin perform public.lagercup_admin_state(slug); exception when insufficient_privilege then denied:=true; end;
   if not denied then raise exception 'Metadata spoof read drafts'; end if;
   denied:=false; begin perform public.lagercup_admin_action('save_event','{"name":"spoof"}',(s->>'revision')::bigint,slug); exception when insufficient_privilege then denied:=true; end;
