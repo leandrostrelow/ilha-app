@@ -32,6 +32,7 @@ function cleanPathname(rawUrl) {
 }
 
 function rewrittenPath(pathname) {
+  if (pathname === '/lagercup/admin') return '/lagercup/index.html';
   if (pathname === '/aulas' || pathname === '/aulas/') return '/aulas.html';
   if (pathname === '/favicon.ico') return '/icon.png';
   if (/^\/inscricoes\/[^/]+\/espacial(?:-convite)?\/?$/.test(pathname)) return '/inscricoes/espacial/index.html';
@@ -86,7 +87,7 @@ const server = http.createServer(async (request, response) => {
 
   const extension = path.extname(file).toLowerCase();
   const noCache = new Set(['/service-worker.js', '/torneios/service-worker.js', '/torneios/manifest.json', '/auto-update.js', '/app-version.json', '/', '/adm', '/admbar', '/bar', '/menu', '/torneios', '/quadras']);
-  const noCachePage = noCache.has(pathname) || pathname === '/bet' || pathname.startsWith('/bet/');
+  const noCachePage = noCache.has(pathname) || pathname === '/bet' || pathname.startsWith('/bet/') || pathname === '/lagercup' || pathname.startsWith('/lagercup/');
   response.writeHead(200, {
     'Content-Type': contentTypes.get(extension) || 'application/octet-stream',
     'Cache-Control': noCachePage ? 'no-cache, no-store, must-revalidate' : 'no-cache'

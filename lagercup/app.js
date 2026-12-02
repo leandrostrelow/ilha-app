@@ -1,0 +1,605 @@
+import { TEAM_IDS, PHASES, STATUS, escapeHtml as esc, safeImageUrl, safeColor, teamById, matchNames, orderedMatches, courtMatch, publicSnapshot, playerProgress, lineupCategories, validateLineup, scoreWinner, eventDates, matchTime, toLocalInput, fromLocalInput } from './model.js';
+
+const config = Object.freeze({ supabaseUrl: 'https://lkqtgptebkgfwguykxhv.supabase.co', publishableKey: 'sb_publishable_zcX8te5g99p0bA12xy_E-A_MTyNpJNx', slug: 'lagercup-2026', ...(window.LAGERCUP_CONFIG || {}) });
+const SESSION_KEY = 'ilha-admin-supabase-session';
+const REFRESH_LOCK = 'ilha-admin-session-refresh-v1';
+const query = new URLSearchParams(window.location.search);
+const tvMode = query.get('tv') === '1';
+const $ = (id) => document.getElementById(id);
+const state = { snapshot: null, admin: false, session: null, modeEpoch: 0, editor: null, pollPromise: null, refreshPromise: null, pending: false, lastContact: null, offline: false };
+let toastTimer, tvTimer;
+const icons = { edit: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="m15 5 4 4M4 20l4-1 12-12a2.8 2.8 0 0 0-4-4L4 15z"/></svg>' };
+
+function sessionChangedError() {
+  return Object.assign(new Error('A sessão mudou. Entre novamente para continuar.'), { status: 401, code: 'SESSION_CHANGED' });
+}
+
+function storedSession() {
+  try { const value = JSON.parse(localStorage.getItem(SESSION_KEY) || 'null'); return value?.access_token && !value.demo ? value : null; } catch { return null; }
+}
+
+function keepSession(session) {
+  const next = { ...session, expires_at: session.expires_at || Math.floor(Date.now() / 1000) + Number(session.expires_in || 3600) };
+  state.session = next;
+  try { localStorage.setItem(SESSION_KEY, JSON.stringify(next)); } catch { /* Session remains usable in this tab. */ }
+  return next;
+}
+
+async function request(path, body, token = '') {
+  const headers = { apikey: config.publishableKey, 'Content-Type': 'application/json', Accept: 'application/json' };
+  if (token) headers.Authorization = `Bearer ${token}`;
+  let response;
+  try { response = await fetch(`${config.supabaseUrl.replace(/\/$/, '')}${path}`, { method: 'POST', headers, body: JSON.stringify(body), signal: AbortSignal.timeout(20000), cache: 'no-store' }); }
+  catch { throw new Error('Sem conexão com o placar. Confira a internet e tente novamente.'); }
+  const data = await response.json().catch(() => null);
+  if (!response.ok) {
+    const error = new Error(data?.message || data?.msg || data?.error_description || 'Não foi possível concluir a solicitação.');
+    error.status = response.status;
+    error.code = data?.code || data?.error_code || '';
+    throw error;
+  }
+  return data;
+}
+
+async function refreshSession(force = false) {
+  if (state.refreshPromise) return state.refreshPromise;
+  const task = async () => {
+    const epoch = state.modeEpoch;
+    const shared = storedSession();
+    if (shared && shared.user?.id === state.session?.user?.id && shared.access_token !== state.session?.access_token) state.session = shared;
+    if (!force && Number(state.session?.expires_at || 0) > Date.now() / 1000 + 60) return state.session;
+    if (!state.session?.refresh_token) throw Object.assign(new Error('Sua sessão expirou. Entre novamente.'), { status: 401 });
+    const reference = state.session;
+    try {
+      const refreshed = await request('/auth/v1/token?grant_type=refresh_token', { refresh_token: reference.refresh_token });
+      if (epoch !== state.modeEpoch || reference.user?.id !== state.session?.user?.id) throw sessionChangedError();
+      return keepSession(refreshed);
+    }
+    catch (error) {
+      if (epoch !== state.modeEpoch || error.code === 'SESSION_CHANGED') throw sessionChangedError();
+      const updated = storedSession();
+      if (updated && updated.user?.id === reference.user?.id && updated.access_token !== reference.access_token) return keepSession(updated);
+      throw error;
+    }
+  };
+  state.refreshPromise = (navigator.locks?.request ? navigator.locks.request(REFRESH_LOCK, { mode: 'exclusive' }, task) : task()).finally(() => { state.refreshPromise = null; });
+  return state.refreshPromise;
+}
+
+async function rpc(name, args = {}, authenticated = false, retried = false) {
+  const epoch = state.modeEpoch;
+  if (authenticated) {
+    await refreshSession();
+    if (epoch !== state.modeEpoch) throw sessionChangedError();
+  }
+  try { return await request(`/rest/v1/rpc/${name}`, { p_slug: config.slug, ...args }, authenticated ? state.session?.access_token : ''); }
+  catch (error) {
+    if (authenticated && epoch !== state.modeEpoch) throw sessionChangedError();
+    // A rejected JWT cannot have executed the action. Never retry a timed-out mutation.
+    if (authenticated && error.status === 401 && !retried && state.session?.refresh_token) {
+      await refreshSession(true);
+      if (epoch !== state.modeEpoch) throw sessionChangedError();
+      return rpc(name, args, authenticated, true);
+    }
+    throw error;
+  }
+}
+
+function humanError(error) {
+  if (error.code === '40001') return 'Outra pessoa atualizou o torneio. Carregue a versão atual antes de salvar. Suas alterações continuam aqui.';
+  if (error.status === 401) return 'Sua sessão expirou. Feche a edição e entre novamente em Organizar.';
+  if (error.status === 403 || error.code === '42501') return 'Este acesso não tem permissão para organizar o torneio.';
+  if (error.code === 'PGRST202' || error.status === 404) return 'O placar oficial ainda está sendo preparado. Tente novamente em instantes.';
+  if (/invalid login credentials/i.test(error.message || '')) return 'E-mail ou senha incorretos.';
+  return error.message || 'Não foi possível concluir. Tente novamente.';
+}
+
+function setConnection(error = null) {
+  state.offline = Boolean(error);
+  $('connectionLine').classList.toggle('connected', !error && Boolean(state.lastContact));
+  $('connectionLine').classList.toggle('offline', Boolean(error));
+  $('retryButton').hidden = !error;
+  if (error) $('connectionText').textContent = state.snapshot ? 'Reconectando · mantendo o último placar confirmado' : humanError(error);
+  else if (state.lastContact) $('connectionText').textContent = `Placar conectado · atualizado às ${state.lastContact.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit', second: '2-digit' })}`;
+}
+
+function acceptSnapshot(snapshot, force = false) {
+  if (!snapshot?.event || !Array.isArray(snapshot.matches) || !Array.isArray(snapshot.players)) throw new Error('O placar retornou dados incompletos. Tente novamente.');
+  state.lastContact = new Date();
+  setConnection();
+  if (state.snapshot && Number(snapshot.revision) < Number(state.snapshot.revision)) return;
+  if (!state.admin) snapshot = publicSnapshot(snapshot);
+  const changed = force || !state.snapshot || Number(snapshot.revision) !== Number(state.snapshot.revision);
+  const previous = state.snapshot;
+  state.snapshot = snapshot;
+  if (state.editor && state.editor.type !== 'login' && Number(snapshot.revision) !== Number(state.editor.revision)) {
+    state.editor.conflict = true;
+    $('editorConflict').hidden = false;
+    updateSubmitState();
+  }
+  if (changed) render(previous);
+}
+
+async function poll() {
+  if (state.pollPromise) return state.pollPromise;
+  const epoch = state.modeEpoch;
+  const admin = state.admin;
+  state.pollPromise = (async () => {
+    try {
+      const snapshot = await rpc(admin ? 'lagercup_admin_state' : 'lagercup_public_state', {}, admin);
+      if (epoch === state.modeEpoch) acceptSnapshot(snapshot);
+    } catch (error) {
+      if (epoch !== state.modeEpoch) return;
+      if (admin && (error.status === 401 || error.status === 403 || error.code === '42501')) {
+        await leaveOrganization();
+        notify('Acesso de organização encerrado. Entre novamente para editar.');
+        return;
+      }
+      setConnection(error);
+      if (!state.snapshot) $('scoreboard').innerHTML = `<div class="loading-state"><h1>Lager Cup 2026</h1><p>${esc(humanError(error))}</p><button type="button" class="quiet-button" data-action="retry">Atualizar placar</button></div>`;
+    }
+  })().finally(() => { state.pollPromise = null; });
+  return state.pollPromise;
+}
+
+function notify(message) {
+  clearTimeout(toastTimer);
+  $('toast').textContent = message;
+  $('toast').hidden = false;
+  toastTimer = window.setTimeout(() => { $('toast').hidden = true; }, 5000);
+}
+
+function adminButton(action, label, attributes = '', style = 'text-button') {
+  return state.admin && !tvMode ? `<button type="button" class="${style}" data-action="${action}" ${attributes}>${label}</button>` : '';
+}
+
+function teamLogo(teamId) {
+  const team = teamById(state.snapshot, teamId);
+  return safeImageUrl(team.crest, `/lagercup/assets/${teamId}-logo.png`);
+}
+
+function render(previous = null) {
+  const snapshot = state.snapshot;
+  const { event } = snapshot;
+  document.title = `${event.name} ${event.edition} · Ilha Tênis`;
+  $('pageTitle').textContent = `${event.name} ${event.edition} · Placar do torneio`;
+  $('editionBadge').textContent = event.edition;
+  $('footerEdition').textContent = event.edition;
+  $('eventDates').textContent = eventDates(event);
+  $('eventVenue').textContent = event.location;
+  document.documentElement.style.setProperty('--ressaca', safeColor(teamById(snapshot, 'ressaca').color, '#c00058'));
+  document.documentElement.style.setProperty('--cachaca', safeColor(teamById(snapshot, 'cachaca').color, '#263fc5'));
+  document.querySelectorAll('.admin-only').forEach((node) => { node.hidden = !state.admin || tvMode; });
+  $('organizerStrip').hidden = !state.admin || tvMode;
+  $('organizeButton').textContent = state.admin ? 'Organização ativa' : 'Organizar';
+  renderScore(previous);
+  $('courtGrid').innerHTML = [1, 2].map((court) => renderCourt(court)).join('');
+  renderTicker();
+  if (!tvMode) { renderGames(); renderRosters(); renderRules(); }
+}
+
+function renderScore(previous) {
+  const snapshot = state.snapshot;
+  const summary = snapshot.summary;
+  const completed = Number(summary.completed || 0);
+  const score = summary.totals;
+  const champion = summary.champion ? teamById(snapshot, summary.champion) : null;
+  const teamBlock = (id, right) => {
+    const team = teamById(snapshot, id);
+    return `<div class="score-team${right ? ' right' : ''}"><img src="${esc(teamLogo(id))}" alt="" width="112" height="105"><div class="team-label"><h2>${esc(team.name)}</h2><small>${snapshot.players.filter((player) => player.team_id === id).length} atletas</small></div></div>`;
+  };
+  $('scoreboard').innerHTML = `<div class="score-top"><span class="phase-pill ${['window1', 'window2', 'decider'].includes(summary.phase) ? 'live' : ''}">${esc(PHASES[summary.phase] || 'Lager Cup')}</span><span>Placar geral</span></div><div class="score-content">${teamBlock('ressaca', false)}<div class="score-numbers" aria-label="${esc(teamById(snapshot, 'ressaca').name)} ${score.ressaca} pontos, ${esc(teamById(snapshot, 'cachaca').name)} ${score.cachaca} pontos"><strong class="score-number ${previous && previous.summary.totals.ressaca !== score.ressaca ? 'changed' : ''}">${score.ressaca}</strong><span class="score-divider">:</span><strong class="score-number ${previous && previous.summary.totals.cachaca !== score.cachaca ? 'changed' : ''}">${score.cachaca}</strong></div>${teamBlock('cachaca', true)}</div><div class="score-footer"><span>${summary.phase === 'decider' ? '<strong>Empate em 12–12.</strong> Decisão no super tie-break.' : summary.phase === 'finished' ? '<strong>Disputa concluída</strong>' : '<strong>13 pontos</strong> para conquistar a taça'}</span><div class="score-progress" aria-label="${completed} de 12 jogos concluídos">${Array.from({ length: 12 }, (_, index) => `<i class="${index < completed ? 'done' : ''}"></i>`).join('')}<span><strong>${completed}/12</strong> jogos</span></div></div>${champion ? `<div class="champion-banner"><span aria-hidden="true">★</span>${esc(champion.name)} é campeã!${completed < 12 ? ' · A disputa continua até o 12º jogo' : ''}</div>` : ''}`;
+}
+
+function renderCourt(court) {
+  const snapshot = state.snapshot;
+  const match = courtMatch(snapshot, court);
+  const live = match?.status === 'live';
+  const decider = match?.window === 3;
+  const heading = `<div class="court-heading"><h3>Quadra ${court}</h3><div class="court-meta">${match ? `<span>${decider ? 'Decisivo' : `Jogo ${String(match.number).padStart(2, '0')}`}</span><span>${esc(match.category)}</span>` : ''}${live ? '<span class="live-dot">Ao vivo</span>' : ''}</div></div>`;
+  if (!match) return `<article class="court-card">${heading}<div class="court-empty"><strong>Quadra livre</strong><span>Nenhum jogo na sequência.</span></div><div class="court-bottom"><span>Acompanhe os resultados abaixo</span></div></article>`;
+  const pair = (id) => {
+    const names = matchNames(snapshot, match, id);
+    return `<div class="court-players ${id === 'cachaca' ? 'right' : ''}"><span class="team-marker">${esc(teamById(snapshot, id).name)}</span>${names.length ? names.map((name) => `<span class="player-name">${esc(name)}</span>`).join('') : '<span class="awaiting-pair">Aguardando<br>escalação</span>'}</div>`;
+  };
+  const revealed = matchNames(snapshot, match, 'ressaca').length > 0;
+  const label = live ? 'Em andamento' : STATUS[match.status] || 'A seguir';
+  return `<article class="court-card ${live ? 'live' : ''}">${heading}<div class="court-pairings">${pair('ressaca')}<div class="court-score-wrap"><div class="court-score"><strong class="game-value">${revealed ? Number(match.score.ressaca) : '—'}</strong><span>:</span><strong class="game-value">${revealed ? Number(match.score.cachaca) : '—'}</strong></div><small>${decider ? 'pontos · super TB' : 'games'}</small>${match.tiebreak ? `<div class="tiebreak-inline">TB ${Number(match.tiebreak.ressaca)}–${Number(match.tiebreak.cachaca)}</div>` : ''}</div>${pair('cachaca')}</div><div class="court-bottom"><span><strong>${esc(label)}</strong> · ${decider ? 'Vale a taça' : `${match.points} ${match.points === 1 ? 'ponto' : 'pontos'} por vitória`}</span>${state.admin ? adminButton('match', 'Gerenciar jogo ↗', `data-match="${match.id}"`) : `<span>${esc(matchTime(match, snapshot.event.timezone))}</span>`}</div></article>`;
+}
+
+function renderTicker() {
+  const snapshot = state.snapshot;
+  const all = orderedMatches(snapshot);
+  const next = all.filter((match) => match.status === 'scheduled').slice(0, 2);
+  const results = snapshot.decider?.enabled ? [...all, snapshot.decider] : all;
+  const finished = results.filter((match) => match.status === 'finished').sort((a, b) => (Date.parse(b.finished_at || '') || 0) - (Date.parse(a.finished_at || '') || 0) || b.number - a.number)[0];
+  const nextText = next.length ? next.map((match) => `J${match.number} · Q${match.court} · ${matchNames(snapshot, match, 'ressaca').join(' / ')} × ${matchNames(snapshot, match, 'cachaca').join(' / ')}`).join('  |  ') : 'Confrontos aguardando escalação';
+  const recentText = finished ? `${finished.window === 3 ? 'Desempate' : `J${finished.number}`} · ${teamById(snapshot, finished.winner).name} venceu por ${finished.score[finished.winner]}–${finished.score[finished.winner === 'ressaca' ? 'cachaca' : 'ressaca']}${finished.window === 3 ? ' · Campeã' : ` · +${finished.points} ${finished.points === 1 ? 'ponto' : 'pontos'}`}` : 'O placar geral considera apenas os jogos encerrados';
+  $('tvTicker').innerHTML = `<div class="ticker-item"><strong>A seguir</strong><span>${esc(nextText)}</span></div><div class="ticker-item"><strong>Último resultado</strong><span>${esc(recentText)}</span></div>`;
+}
+
+function renderGames() {
+  const snapshot = state.snapshot;
+  $('gamesContent').classList.remove('empty-state');
+  $('gamesContent').innerHTML = [1, 2].map((number) => renderWindow(number)).join('') + (snapshot.decider?.enabled ? renderWindow(3) : '');
+}
+
+function renderWindow(number) {
+  const snapshot = state.snapshot;
+  const windowState = snapshot.windows.find((item) => item.number === number);
+  const revealed = Boolean(windowState?.revealed);
+  const matches = number === 3 ? [snapshot.decider] : orderedMatches(snapshot).filter((match) => match.window === number);
+  const previousComplete = number === 1 || number === 2 && snapshot.matches.filter((match) => match.window === 1).every((match) => match.status === 'finished') || number === 3 && snapshot.summary.decider_required;
+  const editableLineup = !matches.some((match) => match.started_at || match.status === 'live' || match.status === 'finished');
+  const ready = TEAM_IDS.every((id) => !validateLineup(snapshot, id, number, windowState?.lineups?.[id] || [], true));
+  const title = number === 3 ? 'Desempate · Super tie-break' : `${number}ª janela`;
+  const subtitle = number === 1 ? 'A+A e B+B · 1 ponto por vitória' : number === 2 ? 'A+B · 3 pontos por vitória' : 'A+B · 10 pontos, com 2 de diferença';
+  const actions = state.admin && previousComplete ? `${editableLineup ? TEAM_IDS.map((id) => adminButton('lineup', `${revealed ? 'Corrigir' : 'Escalar'} ${esc(teamById(snapshot, id).name)}`, `data-window="${number}" data-team="${id}"`, 'quiet-button')).join('') : ''}${!revealed ? adminButton('reveal', 'Revelar confrontos', `data-window="${number}" ${ready ? '' : 'disabled title="Complete e salve as duas escalações"'}`, 'primary-button') : ''}` : '';
+  return `<div class="window-block"><div class="window-heading"><div class="window-title"><span class="window-number">${number === 3 ? '★' : `0${number}`}</span><div><h3>${title}</h3><p>${subtitle}</p></div></div><div class="window-actions">${actions || `<span class="window-status">${revealed ? 'Confrontos revelados' : previousComplete ? 'Escalações em segredo' : 'Após a 1ª janela'}</span>`}</div></div>${matches.map((match) => renderMatchRow(match)).join('')}</div>`;
+}
+
+function renderMatchRow(match) {
+  const snapshot = state.snapshot;
+  const names = (team) => {
+    const values = matchNames(snapshot, match, team);
+    return values.length ? values.map(esc).join(' <span aria-hidden="true">/</span> ') : '<span class="muted">Aguardando escalação</span>';
+  };
+  const revealed = matchNames(snapshot, match, 'ressaca').length > 0;
+  return `<article class="match-row"><div class="match-info"><span class="match-num">${match.window === 3 ? '★' : String(match.number).padStart(2, '0')}</span><div><strong>${esc(match.category)} · Q${match.court}</strong><small>${esc(matchTime(match, snapshot.event.timezone))}</small></div></div><div class="match-side left">${names('ressaca')}</div><div class="match-result"><div class="result-score"><span class="${match.winner === 'ressaca' ? 'winner-score' : ''}">${revealed ? Number(match.score.ressaca) : '—'}</span> : <span class="${match.winner === 'cachaca' ? 'winner-score' : ''}">${revealed ? Number(match.score.cachaca) : '—'}</span></div><small>${match.tiebreak ? `TB ${Number(match.tiebreak.ressaca)}–${Number(match.tiebreak.cachaca)}` : match.window === 3 ? 'SUPER TB' : match.status === 'finished' ? `+${match.points} ${match.points === 1 ? 'ponto' : 'pontos'}` : 'GAMES'}</small></div><div class="match-side right">${names('cachaca')}</div><div class="match-tail"><span class="status-label ${match.status}">${esc(STATUS[match.status] || '')}</span>${adminButton('match', `${icons.edit} Editar`, `data-match="${match.id}"`)}</div></article>`;
+}
+
+function renderRosters() {
+  const snapshot = state.snapshot;
+  $('rosterGrid').innerHTML = TEAM_IDS.map((id) => {
+    const team = teamById(snapshot, id);
+    return `<article class="roster-card ${id}"><div class="roster-header"><img src="${esc(teamLogo(id))}" alt="" width="73" height="72"><div><h3>${esc(team.name)}</h3><p>6 atletas A · 6 atletas B</p></div>${adminButton('team', `${icons.edit} Editar`, `data-team="${id}"`)}</div><div class="roster-categories">${['A', 'B'].map((category) => `<div><h4 class="category-title">CATEGORIA ${category}</h4><ul class="roster-list">${snapshot.players.filter((player) => player.team_id === id && player.category === category).map((player) => {
+      const progress = playerProgress(snapshot, player.id);
+      return `<li class="roster-player"><div><strong>${esc(player.name)}</strong><small class="${progress.status}">${esc(progress.label)}</small></div>${adminButton('player', icons.edit, `data-player="${esc(player.id)}" aria-label="Editar ${esc(player.name)}"`, 'icon-button')}</li>`;
+    }).join('')}</ul></div>`).join('')}</div></article>`;
+  }).join('');
+}
+
+function renderRules() {
+  const event = state.snapshot.event;
+  $('ruleDetail').textContent = `Super set de 8 games. Em 7–7, tie-break de ${event.tiebreak_target || 7} pontos, com 2 de diferença. ${event.no_ad ? 'No-Ad: em 40 iguais, ponto decisivo.' : 'Com vantagem em 40 iguais.'} Cada atleta joga uma vez por janela. As duas escalações são reveladas juntas.`;
+}
+
+async function enterOrganization() {
+  if (tvMode || state.admin) return;
+  $('organizeButton').disabled = true;
+  const epoch = state.modeEpoch;
+  try {
+    state.session = storedSession();
+    if (!state.session) { openEditor('login'); return; }
+    const snapshot = await rpc('lagercup_admin_state', {}, true);
+    if (epoch !== state.modeEpoch) return;
+    state.modeEpoch += 1;
+    state.admin = true;
+    acceptSnapshot(snapshot, true);
+    notify('Modo organização ativado. Edite diretamente nesta página.');
+  } catch (error) {
+    if (epoch !== state.modeEpoch) return;
+    if (error.status === 401) { state.session = null; openEditor('login'); }
+    else notify(humanError(error));
+  } finally { $('organizeButton').disabled = false; }
+}
+
+async function leaveOrganization() {
+  state.modeEpoch += 1;
+  const epoch = state.modeEpoch;
+  state.admin = false;
+  closeEditor(true);
+  // Discard private lineups immediately; the next read is anonymous.
+  if (state.snapshot) {
+    state.snapshot = publicSnapshot(state.snapshot);
+    render();
+  }
+  try {
+    const snapshot = await rpc('lagercup_public_state');
+    if (epoch === state.modeEpoch) acceptSnapshot(snapshot, true);
+  } catch (error) { if (epoch === state.modeEpoch) setConnection(error); }
+}
+
+function field(name, label, value = '', type = 'text', extra = '', wide = false) {
+  return `<label class="field${wide ? ' wide' : ''}"><span>${label}</span><input name="${name}" type="${type}" value="${esc(value)}" ${extra}></label>`;
+}
+
+function reasonField(required = true, label = 'Motivo da correção') {
+  return `<label class="field wide"><span>${label}</span><textarea name="reason" rows="2" maxlength="500" ${required ? 'required minlength="5"' : ''} placeholder="Descreva o motivo para manter o histórico"></textarea></label>`;
+}
+
+function footer(buttons = '<button class="primary-button" type="submit">Salvar alterações</button>') {
+  return `<button class="quiet-button" type="button" data-editor-action="cancel">Cancelar</button>${buttons}`;
+}
+
+function openEditor(type, params = {}) {
+  if (type !== 'login' && (!state.admin || !state.snapshot || tvMode)) return;
+  state.editor = { type, params, revision: state.snapshot?.revision, snapshot: state.snapshot ? structuredClone(state.snapshot) : null, dirty: false, conflict: false };
+  $('editorError').hidden = true;
+  $('editorConflict').hidden = true;
+  $('editorEyebrow').textContent = type === 'login' ? 'ACESSO DA EQUIPE' : 'ORGANIZAÇÃO';
+  const templates = { login: loginEditor, event: eventEditor, team: teamEditor, player: playerEditor, lineup: lineupEditor, match: matchEditor, reveal: revealEditor };
+  const result = templates[type]?.(state.editor);
+  if (!result) return;
+  $('editorTitle').textContent = result.title;
+  $('editorBody').innerHTML = result.body;
+  $('editorFooter').innerHTML = result.footer ?? footer();
+  if (!$('editorDialog').open) $('editorDialog').showModal();
+  if (type === 'lineup') updateLineupOptions();
+  if (type === 'match') updateScoreFeedback();
+}
+
+function loginEditor() {
+  return { title: 'Entrar para organizar', body: `<p class="editor-help">Use o mesmo acesso de administrador do Ilha Play.</p><div class="form-grid">${field('email', 'E-mail', '', 'email', 'required autocomplete="username"', true)}${field('password', 'Senha', '', 'password', 'required autocomplete="current-password"', true)}</div><p class="editor-help" style="margin-top:16px"><a href="/adm" target="_blank" rel="noopener">Esqueceu a senha? Abra o ADM do Ilha ↗</a></p>`, footer: footer('<button class="primary-button" type="submit">Entrar</button>') };
+}
+
+function eventEditor(editor) {
+  const event = editor.snapshot.event;
+  const started = Boolean(event.started_at) || editor.snapshot.matches.some((match) => ['live', 'finished'].includes(match.status));
+  return { title: 'Detalhes do torneio', body: `<div class="form-grid">${field('name', 'Nome do evento', event.name, 'text', 'required maxlength="80"')}${field('edition', 'Edição', event.edition, 'number', 'required min="2026" max="2100"')}${field('start_date', 'Primeiro dia', event.start_date, 'date', 'required')}${field('end_date', 'Último dia', event.end_date, 'date', 'required')}${field('location', 'Local', event.location, 'text', 'required maxlength="120"', true)}${field('timezone', 'Fuso horário', event.timezone, 'text', 'required maxlength="80" spellcheck="false" autocomplete="off"', true)}<label class="checkbox-field"><input name="no_ad" type="checkbox" ${event.no_ad ? 'checked' : ''} ${started ? 'disabled' : ''}> No-Ad (ponto decisivo)</label>${field('tiebreak_target', 'Pontos do tie-break', event.tiebreak_target || 7, 'number', `required min="5" max="21" ${started ? 'disabled' : ''}`)}</div>${started ? '<p class="editor-help">As regras ficam travadas após o primeiro jogo começar.</p>' : ''}` };
+}
+
+function teamEditor(editor) {
+  const team = teamById(editor.snapshot, editor.params.team);
+  return { title: `Equipe ${team.name}`, body: `<div class="form-grid">${field('name', 'Nome da equipe', team.name, 'text', 'required maxlength="40"')}${field('color', 'Cor da equipe', safeColor(team.color, '#c00058'), 'color', 'required')}${field('crest', 'Link do escudo', team.crest || `/lagercup/assets/${team.id}-logo.png`, 'text', 'required maxlength="500"', true)}</div><p class="editor-help" style="margin-top:15px">Use uma imagem HTTPS ou um arquivo deste site. A posição da equipe no placar é mantida.</p>` };
+}
+
+function playerEditor(editor) {
+  const player = editor.snapshot.players.find((item) => item.id === editor.params.player);
+  const played = [...editor.snapshot.matches, editor.snapshot.decider].filter(Boolean).some((match) => (match.started_at || ['live', 'finished'].includes(match.status)) && (match.players?.[player.team_id] || []).includes(player.id));
+  return { title: `Atleta · ${teamById(editor.snapshot, player.team_id).name}`, body: `<p class="editor-help">Categoria ${player.category}. Resultados encerrados mantêm os nomes registrados no momento da partida.</p><div class="form-grid">${field('name', 'Nome do atleta', player.name, 'text', 'required maxlength="80"', true)}<label class="checkbox-field field wide"><input name="replace" type="checkbox" ${played ? 'disabled' : ''}> Substituir por outro atleta</label>${reasonField(true)}</div>${played ? '<p class="editor-help" style="margin-top:12px">Este atleta já participou de um jogo. A substituição está bloqueada; você pode corrigir a grafia com justificativa.</p>' : ''}` };
+}
+
+function lineupEditor(editor) {
+  const { snapshot, params } = editor;
+  const number = Number(params.window);
+  const windowState = snapshot.windows.find((item) => item.number === number);
+  const pairs = windowState?.lineups?.[params.team] || [];
+  const categories = lineupCategories(number);
+  return { title: `${number === 3 ? 'Desempate' : `${number}ª janela`} · ${teamById(snapshot, params.team).name}`, body: `<div class="notice">${windowState?.revealed ? 'Estes confrontos já foram revelados. Correções exigem justificativa e nenhum jogo da janela pode ter começado.' : 'Escalação privada. O público só verá as duplas quando as duas equipes forem reveladas juntas.'}</div><div class="team-tabs">${TEAM_IDS.map((id) => `<button type="button" class="quiet-button ${id === params.team ? 'active' : ''}" data-editor-action="lineup-team" data-team="${id}">${esc(teamById(snapshot, id).name)}</button>`).join('')}</div><div class="lineup-grid">${categories.map((categoryPair, index) => `<div class="lineup-row"><span>${index + 1}<br>${categoryPair.join('+')}</span>${categoryPair.map((category, side) => `<label class="field"><span class="sr-only">Dupla ${index + 1}, atleta ${side + 1}, categoria ${category}</span><select name="pair-${index}-${side}" data-pair-index="${index}" data-pair-side="${side}"><option value="">Selecionar ${category}</option>${snapshot.players.filter((player) => player.team_id === params.team && player.category === category).map((player) => `<option value="${esc(player.id)}" ${pairs[index]?.[side] === player.id ? 'selected' : ''}>${esc(player.name)}</option>`).join('')}</select></label>`).join('')}</div>`).join('')}</div><div class="lineup-summary" id="lineupSummary"></div>${windowState?.revealed ? `<div style="margin-top:18px">${reasonField(true)}</div>` : ''}`, footer: footer('<button class="primary-button" type="submit">Salvar escalação</button>') };
+}
+
+function revealEditor(editor) {
+  const number = Number(editor.params.window);
+  const windowState = editor.snapshot.windows.find((item) => item.number === number);
+  return { title: number === 3 ? 'Revelar o desempate' : `Revelar a ${number}ª janela`, body: `<div class="notice warning">As duas escalações serão publicadas ao mesmo tempo para todos os espectadores.</div>${TEAM_IDS.map((id) => `<h3 class="editor-section-title">${esc(teamById(editor.snapshot, id).name)}</h3><p class="editor-help">${(windowState?.lineups?.[id] || []).map((pair, index) => `${index + 1}. ${pair.map((pid) => esc(editor.snapshot.players.find((player) => player.id === pid)?.name || 'Não selecionado')).join(' + ')}`).join('<br>')}</p>`).join('')}`, footer: footer('<button class="primary-button" type="submit">Confirmar revelação</button>') };
+}
+
+function matchEditor(editor) {
+  const snapshot = editor.snapshot;
+  const match = Number(editor.params.match) === 13 ? snapshot.decider : snapshot.matches.find((item) => item.id === Number(editor.params.match));
+  if (!match) return null;
+  const finished = match.status === 'finished';
+  const live = match.status === 'live';
+  const revealed = matchNames(snapshot, match, 'ressaca').length === 2;
+  const decider = match.window === 3;
+  const teamFields = (tiebreak = false) => TEAM_IDS.map((id) => `<label class="field"><span>${esc(teamById(snapshot, id).name)}</span><div class="score-stepper"><button type="button" class="icon-button" data-editor-action="step" data-input="${tiebreak ? 'tb_' : ''}${id}" data-step="-1" aria-label="Diminuir ${tiebreak ? 'tie-break' : 'placar'} de ${esc(teamById(snapshot, id).name)}">−</button><input type="number" name="${tiebreak ? 'tb_' : ''}${id}" min="0" max="${tiebreak || decider ? 99 : 8}" step="1" value="${Number(tiebreak ? match.tiebreak?.[id] || 0 : match.score[id])}" required aria-label="${tiebreak ? 'Tie-break' : 'Placar'} de ${esc(teamById(snapshot, id).name)}"><button type="button" class="icon-button" data-editor-action="step" data-input="${tiebreak ? 'tb_' : ''}${id}" data-step="1" aria-label="Aumentar ${tiebreak ? 'tie-break' : 'placar'} de ${esc(teamById(snapshot, id).name)}">+</button></div></label>`).join('');
+  const schedule = `<div class="editor-subform"><h3 class="editor-section-title" style="margin-top:0">Quadra e horário</h3><div class="form-grid"><label class="field"><span>Quadra</span><select name="court"><option value="1" ${match.court === 1 ? 'selected' : ''}>Quadra 1</option><option value="2" ${match.court === 2 ? 'selected' : ''}>Quadra 2</option></select></label>${field('scheduled_at', snapshot.event.timezone === 'America/Sao_Paulo' ? 'Horário de Brasília' : `Horário · ${esc(snapshot.event.timezone)}`, toLocalInput(match.scheduled_at, snapshot.event.timezone), 'datetime-local')}</div><div class="match-actions"><button type="submit" class="quiet-button" data-command="schedule">Salvar horário e quadra</button></div></div>`;
+  let controls = '';
+  if (!revealed) controls = '<div class="notice">Revele a escalação da janela para iniciar este jogo.</div>';
+  else if (!live && !finished) controls = '<div class="notice">Tudo pronto para entrar em quadra. Inicie o jogo para lançar os games.</div>';
+  else controls = `<h3 class="editor-section-title" style="margin-top:0">${decider ? 'Pontos do super tie-break' : 'Games'}</h3><div class="score-inputs">${teamFields()}</div>${!decider ? `<div class="editor-subform"><label class="checkbox-field"><input name="has_tiebreak" type="checkbox" ${match.tiebreak ? 'checked' : ''}> Houve tie-break (7–7)</label><div id="tiebreakFields" class="score-inputs" ${match.tiebreak ? '' : 'hidden'}>${teamFields(true)}</div></div>` : ''}<p class="score-status" id="scoreStatus"></p>${finished ? `<div class="notice warning" style="margin-top:15px">Corrigir um resultado recalcula os pontos, o campeão e a necessidade de desempate.</div>${reasonField(true)}` : ''}`;
+  const buttons = finished ? '<button type="submit" class="danger-button" data-command="reopen" formnovalidate>Reabrir jogo</button><button type="submit" class="primary-button" data-command="finish">Confirmar correção</button>' : live ? '<button type="submit" class="quiet-button" data-command="score">Salvar placar</button><button type="submit" class="primary-button" data-command="finish">Encerrar jogo</button>' : revealed ? '<button type="submit" class="primary-button" data-command="start">Iniciar jogo</button>' : '';
+  return { title: decider ? 'Desempate decisivo' : `Jogo ${String(match.number).padStart(2, '0')} · ${match.category}`, body: `<div class="match-editor-teams">${TEAM_IDS.map((id) => `<div><strong>${esc(teamById(snapshot, id).name)}</strong><small>${matchNames(snapshot, match, id).map(esc).join(' + ') || 'Aguardando escalação'}</small></div>`).join('')}</div>${controls}${!finished && !live ? schedule : ''}`, footer: footer(buttons) };
+}
+
+function editorPairs() {
+  const pairs = lineupCategories(state.editor.params.window).map(() => [null, null]);
+  $('editorForm').querySelectorAll('[data-pair-index]').forEach((select) => { pairs[Number(select.dataset.pairIndex)][Number(select.dataset.pairSide)] = select.value || null; });
+  return pairs;
+}
+
+function updateLineupOptions() {
+  const fields = [...$('editorForm').querySelectorAll('[data-pair-index]')];
+  const chosen = fields.map((select) => select.value).filter(Boolean);
+  fields.forEach((select) => [...select.options].forEach((option) => { option.disabled = Boolean(option.value && option.value !== select.value && chosen.includes(option.value)); }));
+  const count = new Set(chosen).size;
+  $('lineupSummary').textContent = `${count}/${fields.length} atletas escalados${count === fields.length ? ' · Escalação completa' : ' · Você pode salvar e terminar depois'}`;
+}
+
+function scoreData() {
+  const form = $('editorForm');
+  const value = (name) => Number(form.elements.namedItem(name)?.value || 0);
+  return { score: { ressaca: value('ressaca'), cachaca: value('cachaca') }, tiebreak: form.elements.namedItem('has_tiebreak')?.checked ? { ressaca: value('tb_ressaca'), cachaca: value('tb_cachaca') } : null };
+}
+
+function updateScoreFeedback() {
+  const editor = state.editor;
+  if (!editor || editor.type !== 'match' || !$('scoreStatus')) return;
+  const { score, tiebreak } = scoreData();
+  const decider = Number(editor.params.match) === 13;
+  const winner = scoreWinner(score, tiebreak, decider, editor.snapshot.event.tiebreak_target);
+  $('scoreStatus').textContent = winner ? `Resultado válido: vitória de ${teamById(editor.snapshot, winner).name}. Confirme em ${editor.snapshot.matches.find((item) => item.id === Number(editor.params.match))?.status === 'finished' ? 'Confirmar correção' : 'Encerrar jogo'} para atualizar o placar geral.` : decider ? 'Super tie-break de 10 pontos, com diferença de 2.' : 'Super set de 8 games. Em 7–7, registre também o tie-break.';
+  const finish = $('editorFooter').querySelector('[data-command="finish"]');
+  if (finish) { finish.dataset.invalidScore = winner ? '' : '1'; finish.disabled = !winner || state.pending || editor.conflict; }
+}
+
+function updateSubmitState() {
+  $('editorForm').querySelectorAll('button[type="submit"]').forEach((button) => { button.disabled = state.pending || Boolean(state.editor?.conflict) || button.dataset.invalidScore === '1'; });
+  $('closeEditor').disabled = state.pending;
+  $('reloadEditor').disabled = state.pending;
+  $('editorForm').querySelectorAll('[data-editor-action]').forEach((button) => { button.disabled = state.pending; });
+}
+
+function closeEditor(force = false) {
+  if (!force && state.pending) return false;
+  if (!force && state.editor?.dirty && !window.confirm('Descartar as alterações que ainda não foram salvas?')) return false;
+  $('editorDialog').close();
+  $('editorForm').reset();
+  $('editorBody').replaceChildren();
+  state.editor = null;
+  return true;
+}
+
+async function mutate(action, payload, message) {
+  const editor = state.editor;
+  if (!editor || editor.conflict || state.pending) return;
+  const epoch = state.modeEpoch;
+  state.pending = true;
+  $('editorError').hidden = true;
+  updateSubmitState();
+  try {
+    const snapshot = await rpc('lagercup_admin_action', { p_action: action, p_payload: payload, p_expected_revision: editor.revision }, true);
+    if (epoch !== state.modeEpoch || !state.admin || state.editor !== editor) return;
+    closeEditor(true);
+    acceptSnapshot(snapshot, true);
+    notify(message || 'Alterações salvas.');
+  } catch (error) {
+    if (epoch !== state.modeEpoch || !state.admin || state.editor !== editor) return;
+    if (error.code === '40001') { editor.conflict = true; $('editorConflict').hidden = false; }
+    $('editorError').textContent = humanError(error);
+    $('editorError').hidden = false;
+    // The next read will reconcile uncertain writes; retries always need a fresh revision.
+    if (!error.status || error.code === '40001') poll();
+  } finally { state.pending = false; updateSubmitState(); }
+}
+
+async function submitEditor(event) {
+  event.preventDefault();
+  const editor = state.editor;
+  if (!editor || state.pending || editor.conflict) return;
+  const data = new FormData($('editorForm'));
+  const text = (name) => String(data.get(name) || '').trim();
+  const number = (name) => Number(text(name));
+  const command = event.submitter?.dataset.command || '';
+  $('editorError').hidden = true;
+  try {
+    if (editor.type === 'login') {
+      const epoch = state.modeEpoch;
+      state.pending = true;
+      updateSubmitState();
+      try {
+        const session = await request('/auth/v1/token?grant_type=password', { email: text('email'), password: String(data.get('password') || '') });
+        if (epoch !== state.modeEpoch || state.editor !== editor) return;
+        keepSession(session);
+        const snapshot = await rpc('lagercup_admin_state', {}, true);
+        if (epoch !== state.modeEpoch || state.editor !== editor) return;
+        state.modeEpoch += 1;
+        state.admin = true;
+        closeEditor(true);
+        acceptSnapshot(snapshot, true);
+        notify('Modo organização ativado.');
+      } finally { state.pending = false; updateSubmitState(); }
+      return;
+    }
+    if (editor.type === 'event') {
+      if (text('end_date') < text('start_date')) throw new Error('O último dia deve ser igual ou posterior ao primeiro.');
+      const started = Boolean(editor.snapshot.event.started_at) || editor.snapshot.matches.some((match) => ['live', 'finished'].includes(match.status));
+      await mutate('save_event', { name: text('name'), edition: number('edition'), start_date: text('start_date'), end_date: text('end_date'), location: text('location'), timezone: text('timezone'), no_ad: started ? editor.snapshot.event.no_ad : data.has('no_ad'), tiebreak_at: 7, tiebreak_target: started ? editor.snapshot.event.tiebreak_target : number('tiebreak_target') }, 'Detalhes do torneio atualizados.');
+    } else if (editor.type === 'team') {
+      if (!safeImageUrl(text('crest'))) throw new Error('Use uma imagem HTTPS ou um caminho iniciado por /.');
+      await mutate('save_team', { team_id: editor.params.team, name: text('name'), color: text('color'), crest: text('crest') }, 'Equipe atualizada.');
+    } else if (editor.type === 'player') {
+      await mutate('save_player', { player_id: editor.params.player, name: text('name'), replace: data.has('replace'), reason: text('reason') }, 'Atleta atualizado.');
+    } else if (editor.type === 'lineup') {
+      const pairs = editorPairs();
+      const error = validateLineup(editor.snapshot, editor.params.team, editor.params.window, pairs);
+      if (error) throw new Error(error);
+      await mutate('save_lineup', { window: Number(editor.params.window), team_id: editor.params.team, pairs, reason: text('reason') }, 'Escalação salva.');
+    } else if (editor.type === 'reveal') {
+      await mutate('reveal_window', { window: Number(editor.params.window) }, 'As duas escalações foram reveladas juntas.');
+    } else if (editor.type === 'match') {
+      const matchId = Number(editor.params.match);
+      if (command === 'schedule') await mutate('schedule_match', { match_id: matchId, court: number('court'), scheduled_at: fromLocalInput(text('scheduled_at'), editor.snapshot.event.timezone) }, 'Quadra e horário atualizados.');
+      else if (command === 'start') await mutate('start_match', { match_id: matchId }, 'Jogo iniciado.');
+      else if (command === 'reopen') {
+        if (text('reason').length < 5) throw new Error('Informe o motivo para reabrir este resultado.');
+        if (!window.confirm('Reabrir este jogo e retirar seus pontos do placar geral? A alteração ficará no histórico.')) return;
+        await mutate('reopen_match', { match_id: matchId, reason: text('reason') }, 'Jogo reaberto. Placar geral recalculado.');
+      } else {
+        const payload = { match_id: matchId, ...scoreData(), reason: text('reason') };
+        if (command === 'finish') {
+          const winner = scoreWinner(payload.score, payload.tiebreak, matchId === 13, editor.snapshot.event.tiebreak_target);
+          if (!winner) throw new Error('O placar ainda não é um resultado final válido.');
+          if (!window.confirm(`Confirmar vitória de ${teamById(editor.snapshot, winner).name} por ${payload.score.ressaca}–${payload.score.cachaca}${payload.tiebreak ? ` (TB ${payload.tiebreak.ressaca}–${payload.tiebreak.cachaca})` : ''}?`)) return;
+        }
+        await mutate(command === 'finish' ? 'finish_match' : 'save_score', payload, command === 'finish' ? 'Resultado confirmado. Placar geral atualizado.' : 'Placar do jogo salvo.');
+      }
+    }
+  } catch (error) { if (state.editor === editor) { $('editorError').textContent = humanError(error); $('editorError').hidden = false; } }
+}
+
+document.addEventListener('click', (event) => {
+  const action = event.target.closest('[data-action]');
+  if (!action || action.disabled) return;
+  if (action.dataset.action === 'retry') { poll(); return; }
+  openEditor(action.dataset.action, { team: action.dataset.team, player: action.dataset.player, window: Number(action.dataset.window), match: Number(action.dataset.match) });
+});
+$('editorForm').addEventListener('submit', submitEditor);
+$('editorForm').addEventListener('input', () => { if (state.editor) state.editor.dirty = true; if (state.editor?.type === 'match') updateScoreFeedback(); });
+$('editorForm').addEventListener('change', (event) => {
+  if (state.editor) state.editor.dirty = true;
+  if (state.editor?.type === 'lineup') updateLineupOptions();
+  if (event.target.name === 'has_tiebreak') { $('tiebreakFields').hidden = !event.target.checked; updateScoreFeedback(); }
+});
+$('editorForm').addEventListener('click', (event) => {
+  const button = event.target.closest('[data-editor-action]');
+  if (!button || state.pending) return;
+  const action = button.dataset.editorAction;
+  if (action === 'cancel') closeEditor();
+  else if (action === 'lineup-team') {
+    if (button.dataset.team === state.editor.params.team) return;
+    if (state.editor.dirty && !window.confirm('Trocar de equipe e descartar a escalação ainda não salva?')) return;
+    openEditor('lineup', { ...state.editor.params, team: button.dataset.team });
+  } else if (action === 'step') {
+    const input = $('editorForm').elements.namedItem(button.dataset.input);
+    const next = Math.max(Number(input.min || 0), Math.min(Number(input.max || 99), Number(input.value || 0) + Number(button.dataset.step)));
+    input.value = String(next);
+    state.editor.dirty = true;
+    updateScoreFeedback();
+  }
+});
+$('closeEditor').addEventListener('click', () => closeEditor());
+$('editorDialog').addEventListener('cancel', (event) => { event.preventDefault(); closeEditor(); });
+$('reloadEditor').addEventListener('click', async () => {
+  if (!state.editor || state.pending) return;
+  if (state.editor.dirty && !window.confirm('Carregar a versão atual e descartar as alterações deste formulário?')) return;
+  const { type, params } = state.editor;
+  const editor = state.editor, epoch = state.modeEpoch;
+  try {
+    const snapshot = await rpc('lagercup_admin_state', {}, true);
+    if (epoch !== state.modeEpoch || !state.admin || state.editor !== editor) return;
+    acceptSnapshot(snapshot, true);
+    openEditor(type, params);
+  } catch (error) { if (state.editor === editor && epoch === state.modeEpoch) { $('editorError').textContent = humanError(error); $('editorError').hidden = false; } }
+});
+$('organizeButton').addEventListener('click', enterOrganization);
+$('leaveOrganizer').addEventListener('click', () => { if (!state.pending) leaveOrganization(); });
+$('retryButton').addEventListener('click', poll);
+window.addEventListener('online', poll);
+window.addEventListener('storage', (event) => {
+  if (event.key !== SESSION_KEY && event.key !== null) return;
+  const next = storedSession();
+  if (!next || next.user?.id !== state.session?.user?.id) {
+    state.modeEpoch += 1;
+    if (state.admin) leaveOrganization();
+    else if (state.editor?.type === 'login') closeEditor(true);
+  }
+  state.session = next;
+});
+document.addEventListener('visibilitychange', () => { if (!document.hidden) poll(); });
+document.querySelectorAll('.section-nav a').forEach((link) => link.addEventListener('click', () => { document.querySelectorAll('.section-nav a').forEach((item) => item.classList.toggle('selected', item === link)); }));
+
+function showTvControls() {
+  clearTimeout(tvTimer);
+  $('tvControls').classList.remove('inactive');
+  tvTimer = window.setTimeout(() => $('tvControls').classList.add('inactive'), 3500);
+}
+
+if (tvMode) {
+  document.body.classList.add('tv-mode');
+  $('tvControls').hidden = false;
+  ['pointermove', 'pointerdown', 'keydown'].forEach((name) => window.addEventListener(name, showTvControls, { passive: true }));
+  $('fullscreenButton').addEventListener('click', async () => {
+    try { if (document.fullscreenElement) await document.exitFullscreen(); else await document.documentElement.requestFullscreen(); } catch { notify('Use a opção de tela cheia do navegador neste dispositivo.'); }
+  });
+  document.addEventListener('fullscreenchange', () => { $('fullscreenButton').textContent = document.fullscreenElement ? 'Sair da tela cheia' : 'Tela cheia'; });
+  showTvControls();
+}
+
+async function runPollLoop() {
+  if (!document.hidden) await poll();
+  window.setTimeout(runPollLoop, 5000);
+}
+runPollLoop();
+if (!tvMode && (query.get('editar') === '1' || query.get('admin') === '1' || /\/admin\/?$/.test(window.location.pathname))) enterOrganization();
