@@ -1,4 +1,4 @@
-import { TEAM_IDS, PHASES, STATUS, escapeHtml as esc, safeImageUrl, safeColor, teamById, matchNames, orderedMatches, courtMatch, publicSnapshot, playerProgress, lineupCategories, validateLineup, scoreWinner, eventDates, matchTime, toLocalInput, fromLocalInput } from './model.js';
+import { TEAM_IDS, PHASES, STATUS, escapeHtml as esc, safeImageUrl, safeColor, teamById, matchNames, orderedMatches, courtMatch, publicSnapshot, playerProgress, lineupCategories, validateLineup, roundState, roundPairs, roundUsedPlayers, validateRoundLineup, scoreWinner, eventDates, matchTime, toLocalInput, fromLocalInput } from './model.js';
 
 const config = Object.freeze({ supabaseUrl: 'https://lkqtgptebkgfwguykxhv.supabase.co', publishableKey: 'sb_publishable_zcX8te5g99p0bA12xy_E-A_MTyNpJNx', slug: 'lagercup-2026', ...(window.LAGERCUP_CONFIG || {}) });
 const SESSION_KEY = 'ilha-admin-supabase-session';
@@ -175,6 +175,7 @@ function render(previous = null) {
   renderScore(previous);
   $('courtGrid').innerHTML = [1, 2].map((court) => renderCourt(court)).join('');
   renderTicker();
+  if (tvMode) renderTvRosters();
   if (!tvMode) { renderGames(); renderRosters(); renderRules(); }
 }
 
@@ -225,6 +226,7 @@ function renderGames() {
 }
 
 function renderWindow(number) {
+  if (number === 2) return renderRoundWindow();
   const snapshot = state.snapshot;
   const windowState = snapshot.windows.find((item) => item.number === number);
   const revealed = Boolean(windowState?.revealed);
@@ -248,6 +250,21 @@ function renderMatchRow(match) {
   return `<article class="match-row"><div class="match-info"><span class="match-num">${match.window === 3 ? '★' : String(match.number).padStart(2, '0')}</span><div><strong>${esc(match.category)} · Q${match.court}</strong><small>${esc(matchTime(match, snapshot.event.timezone))}</small></div></div><div class="match-side left">${names('ressaca')}</div><div class="match-result"><div class="result-score"><span class="${match.winner === 'ressaca' ? 'winner-score' : ''}">${revealed ? Number(match.score.ressaca) : '—'}</span> : <span class="${match.winner === 'cachaca' ? 'winner-score' : ''}">${revealed ? Number(match.score.cachaca) : '—'}</span></div><small>${match.tiebreak ? `TB ${Number(match.tiebreak.ressaca)}–${Number(match.tiebreak.cachaca)}` : match.window === 3 ? 'SUPER TB' : match.status === 'finished' ? `+${match.points} ${match.points === 1 ? 'ponto' : 'pontos'}` : 'GAMES'}</small></div><div class="match-side right">${names('cachaca')}</div><div class="match-tail"><span class="status-label ${match.status}">${esc(STATUS[match.status] || '')}</span>${adminButton('match', `${icons.edit} Editar`, `data-match="${match.id}"`)}</div></article>`;
 }
 
+function renderTvRosters() {
+  const snapshot = state.snapshot;
+  TEAM_IDS.forEach((id) => {
+    const team = teamById(snapshot, id);
+    const target = id === 'ressaca' ? $('tvRessaca') : $('tvCachaca');
+    target.classList.toggle('ressaca', id === 'ressaca');
+    target.classList.toggle('cachaca', id === 'cachaca');
+    target.setAttribute('aria-label', `Elenco ${team.name}`);
+    target.innerHTML = `<div class="tv-roster-heading"><span>12 ATLETAS</span><h2>${esc(team.name)}</h2></div><div class="tv-roster-categories">${['A', 'B'].map((category) => `<div class="tv-roster-category"><h3>Categoria ${category}</h3><ul>${snapshot.players.filter((player) => player.team_id === id && player.category === category).map((player) => {
+      const progress = playerProgress(snapshot, player.id);
+      return `<li class="${progress.status}"><span class="tv-roster-name">${esc(player.name)}</span><span class="tv-roster-status" title="${esc(progress.label)}" aria-label="${esc(progress.label)}">${progress.status === 'live' ? 'Em quadra' : `${progress.completed}/2`}</span></li>`;
+    }).join('')}</ul></div>`).join('')}</div>`;
+  });
+}
+
 function renderRosters() {
   const snapshot = state.snapshot;
   $('rosterGrid').innerHTML = TEAM_IDS.map((id) => {
@@ -259,9 +276,32 @@ function renderRosters() {
   }).join('');
 }
 
+function renderRoundWindow() {
+  const snapshot = state.snapshot;
+  return `<div class="window-block"><div class="window-heading"><div class="window-title"><span class="window-number">02</span><div><h3>2ª janela · A+B</h3><p>3 rodadas de 2 jogos · 3 pontos por vitória</p></div></div></div>${[1, 2, 3].map((round) => {
+    const progress = roundState(snapshot, round);
+    const ready = TEAM_IDS.every((id) => !validateRoundLineup(snapshot, id, round, roundPairs(snapshot, id, round), true));
+    const actions = state.admin && progress.canEdit ? `${TEAM_IDS.map((id) => adminButton('lineup', `Escalar ${esc(teamById(snapshot, id).name)}`, `data-window="2" data-round="${round}" data-team="${id}"`, 'quiet-button')).join('')}${adminButton('reveal', 'Revelar rodada', `data-window="2" data-round="${round}" ${ready ? '' : 'disabled title="Complete e salve as duas escalações da rodada"'}`, 'primary-button')}` : '';
+    const status = progress.complete ? 'Rodada encerrada' : progress.revealed ? 'Confrontos revelados' : progress.eligible ? 'Escolhas às cegas' : round === 1 ? 'Após os 6 jogos da 1ª janela' : `Após os dois jogos da rodada ${round - 1}`;
+    return `<div class="round-block"><div class="round-heading"><h4>Rodada ${round}<span>Quadras 1 e 2</span></h4><div class="window-actions">${actions || `<span class="window-status">${status}</span>`}</div></div>${progress.matches.map((match) => renderMatchRow(match)).join('')}</div>`;
+  }).join('')}</div>`;
+}
+
 function renderRules() {
-  const event = state.snapshot.event;
-  $('ruleDetail').textContent = `Super set de 8 games. Em 7–7, tie-break de ${event.tiebreak_target || 7} pontos, com 2 de diferença. ${event.no_ad ? 'No-Ad: em 40 iguais, ponto decisivo.' : 'Com vantagem em 40 iguais.'} Cada atleta joga uma vez por janela. As duas escalações são reveladas juntas.`;
+  const { event } = state.snapshot;
+  const section = (number, title, body, className = '') => `<article class="rule-card ${className}"><div class="rule-heading"><span>${number}</span><h3>${title}</h3></div><div class="rule-body">${body}</div></article>`;
+  $('rulesTitle').textContent = `Regras · ${event.name} ${event.edition}`;
+  $('rulesDate').textContent = `${eventDates(event)} · ${event.location}`;
+  $('rulesContent').innerHTML = [
+    section('01', 'Equipes', `<p><strong>${esc(teamById(state.snapshot, 'cachaca').name)} e ${esc(teamById(state.snapshot, 'ressaca').name)}</strong>, sorteadas pelo ChatGPT, têm 12 jogadores cada: <strong>6 da categoria A e 6 da categoria B.</strong></p><p>Cada jogador será escalado <strong>uma vez por janela</strong>, totalizando duas partidas regulares.</p>`),
+    section('02', 'Janela 1 · Mesma categoria', '<p>Cada capitão monta <strong>3 duplas A+A e 3 duplas B+B.</strong></p><p>As escalações e a ordem dos confrontos são entregues <strong>às cegas</strong> e reveladas simultaneamente. Duplas de posições correspondentes se enfrentam.</p><p class="rule-highlight">6 jogos · 1 ponto por vitória</p>'),
+    section('03', 'Janela 2 · Duplas A+B', '<p><strong>Três rodadas de dois jogos</strong>, utilizando as duas quadras.</p><ol class="round-steps"><li>A cada rodada, cada capitão indica <strong>duas duplas A+B</strong>, definindo qual jogará em cada quadra.</li><li>As escolhas são entregues <strong>às cegas</strong> e reveladas juntas.</li><li>Após terminarem <strong>os dois jogos da rodada</strong>, os capitães formam as próximas duas duplas.</li></ol><p>Só podem ser utilizados jogadores que <strong>ainda não tenham participado dessa janela.</strong> Após a revelação, não são permitidas mudanças por estratégia.</p><p class="rule-highlight">6 jogos · 3 pontos por vitória</p>', 'rule-wide'),
+    section('04', 'Formato das partidas', `<ul><li><strong>Super Set de 8 games.</strong></li><li>${event.no_ad ? '<strong>Sem vantagem:</strong> em 40 iguais, disputa-se um ponto decisivo. A dupla recebedora escolhe o lado, sem trocar os recebedores de posição.' : 'Com vantagem em 40 iguais.'}</li><li>Em <strong>7 a 7</strong>, tie-break até <strong>${Number(event.tiebreak_target) || 7} pontos</strong>, com diferença mínima de dois. O resultado final será 8–7.</li><li>As duplas permanecem fixas durante cada partida.</li></ul>`),
+    section('05', 'Pontuação e título', '<p>São <strong>24 pontos em disputa.</strong> Vence a equipe com maior pontuação ao final dos 12 jogos.</p><p><strong>13 pontos ou mais garantem o título</strong>, mas todos os jogos previstos serão realizados.</p><p>A diferença de games não altera o valor da vitória.</p>'),
+    section('06', 'Empate em 12 a 12', '<p>Cada capitão escolhe <strong>uma dupla A+B, às cegas</strong>, podendo repetir uma parceria anterior.</p><p>A decisão será em <strong>super tie-break até 10 pontos</strong>, com diferença mínima de dois. A equipe vencedora será campeã.</p>', 'rule-wide'),
+    section('07', 'Organização dos jogos', '<ul><li><strong>Aquecimento:</strong> até 5 minutos por partida.</li><li><strong>Descanso:</strong> mínimo de 20 minutos entre partidas do mesmo jogador.</li><li><strong>Tolerância:</strong> 15 minutos após a chamada oficial, com quadra disponível e descanso cumprido.</li><li><strong>W.O. ou abandono:</strong> a equipe adversária recebe os pontos previstos para o confronto.</li><li><strong>Substituições:</strong> somente antes da partida, por impedimento, com autorização da organização e jogador da mesma categoria, respeitando uma participação por janela.</li><li><strong>Resultados:</strong> devem ser conferidos pelas duas duplas e informados à organização.</li><li><strong>Interrupções:</strong> a partida será retomada com o placar e a ordem de saque preservados.</li></ul>', 'rule-wide'),
+  ].join('');
+  $('ruleDetail').textContent = 'Dúvidas e situações não previstas serão resolvidas pela organização.';
 }
 
 async function enterOrganization() {
@@ -352,17 +392,23 @@ function playerEditor(editor) {
 
 function lineupEditor(editor) {
   const { snapshot, params } = editor;
-  const number = Number(params.window);
+  const number = Number(params.window), round = Number(params.round);
+  const roundMode = number === 2;
   const windowState = snapshot.windows.find((item) => item.number === number);
-  const pairs = windowState?.lineups?.[params.team] || [];
-  const categories = lineupCategories(number);
-  return { title: `${number === 3 ? 'Desempate' : `${number}ª janela`} · ${teamById(snapshot, params.team).name}`, body: `<div class="notice">${windowState?.revealed ? 'Estes confrontos já foram revelados. Correções exigem justificativa e nenhum jogo da janela pode ter começado.' : 'Escalação privada. O público só verá as duplas quando as duas equipes forem reveladas juntas.'}</div><div class="team-tabs">${TEAM_IDS.map((id) => `<button type="button" class="quiet-button ${id === params.team ? 'active' : ''}" data-editor-action="lineup-team" data-team="${id}">${esc(teamById(snapshot, id).name)}</button>`).join('')}</div><div class="lineup-grid">${categories.map((categoryPair, index) => `<div class="lineup-row"><span>${index + 1}<br>${categoryPair.join('+')}</span>${categoryPair.map((category, side) => `<label class="field"><span class="sr-only">Dupla ${index + 1}, atleta ${side + 1}, categoria ${category}</span><select name="pair-${index}-${side}" data-pair-index="${index}" data-pair-side="${side}"><option value="">Selecionar ${category}</option>${snapshot.players.filter((player) => player.team_id === params.team && player.category === category).map((player) => `<option value="${esc(player.id)}" ${pairs[index]?.[side] === player.id ? 'selected' : ''}>${esc(player.name)}</option>`).join('')}</select></label>`).join('')}</div>`).join('')}</div><div class="lineup-summary" id="lineupSummary"></div>${windowState?.revealed ? `<div style="margin-top:18px">${reasonField(true)}</div>` : ''}`, footer: footer('<button class="primary-button" type="submit">Salvar escalação</button>') };
+  if (roundMode && !roundState(snapshot, round).canEdit) return { title: `2ª janela · Rodada ${round}`, body: '<div class="notice">Esta rodada não está disponível para escalação. Rodadas reveladas ficam fechadas; a próxima abre após os dois jogos anteriores terminarem.</div>', footer: footer('') };
+  const pairs = roundMode ? roundPairs(snapshot, params.team, round) : windowState?.lineups?.[params.team] || [];
+  const categories = roundMode ? [['A', 'B'], ['A', 'B']] : lineupCategories(number);
+  const heading = roundMode ? `Rodada ${round} · 2ª janela` : number === 3 ? 'Desempate' : `${number}ª janela`;
+  return { title: `${heading} · ${teamById(snapshot, params.team).name}`, body: `<div class="notice">${!roundMode && windowState?.revealed ? 'Estes confrontos já foram revelados. Correções exigem justificativa e nenhum jogo da janela pode ter começado.' : roundMode ? 'Escolha uma dupla A+B para cada quadra. As duas equipes serão reveladas juntas; depois disso, as duplas ficam fixas nesta rodada.' : 'Escalação privada. O público só verá as duplas quando as duas equipes forem reveladas juntas.'}</div><div class="team-tabs">${TEAM_IDS.map((id) => `<button type="button" class="quiet-button ${id === params.team ? 'active' : ''}" data-editor-action="lineup-team" data-team="${id}">${esc(teamById(snapshot, id).name)}</button>`).join('')}</div><div class="lineup-grid">${categories.map((categoryPair, index) => `<div class="lineup-row"><span>${roundMode ? `Q${index + 1}` : index + 1}<br>${categoryPair.join('+')}</span>${categoryPair.map((category, side) => `<label class="field"><span class="sr-only">${roundMode ? 'Quadra' : 'Dupla'} ${index + 1}, atleta ${side + 1}, categoria ${category}</span><select name="pair-${index}-${side}" data-pair-index="${index}" data-pair-side="${side}"><option value="">Selecionar ${category}</option>${snapshot.players.filter((player) => player.team_id === params.team && player.category === category).map((player) => `<option value="${esc(player.id)}" ${pairs[index]?.[side] === player.id ? 'selected' : ''}>${esc(player.name)}</option>`).join('')}</select></label>`).join('')}</div>`).join('')}</div><div class="lineup-summary" id="lineupSummary"></div>${!roundMode && windowState?.revealed ? `<div style="margin-top:18px">${reasonField(true)}</div>` : ''}`, footer: footer(`<button class="primary-button" type="submit">${roundMode ? 'Salvar duplas da rodada' : 'Salvar escalação'}</button>`) };
 }
 
 function revealEditor(editor) {
-  const number = Number(editor.params.window);
+  const number = Number(editor.params.window), round = Number(editor.params.round);
+  const roundMode = number === 2;
   const windowState = editor.snapshot.windows.find((item) => item.number === number);
-  return { title: number === 3 ? 'Revelar o desempate' : `Revelar a ${number}ª janela`, body: `<div class="notice warning">As duas escalações serão publicadas ao mesmo tempo para todos os espectadores.</div>${TEAM_IDS.map((id) => `<h3 class="editor-section-title">${esc(teamById(editor.snapshot, id).name)}</h3><p class="editor-help">${(windowState?.lineups?.[id] || []).map((pair, index) => `${index + 1}. ${pair.map((pid) => esc(editor.snapshot.players.find((player) => player.id === pid)?.name || 'Não selecionado')).join(' + ')}`).join('<br>')}</p>`).join('')}`, footer: footer('<button class="primary-button" type="submit">Confirmar revelação</button>') };
+  const ready = !roundMode || roundState(editor.snapshot, round).canEdit && TEAM_IDS.every((id) => !validateRoundLineup(editor.snapshot, id, round, roundPairs(editor.snapshot, id, round), true));
+  if (!ready) return { title: `Rodada ${round} indisponível`, body: '<div class="notice">Conclua os jogos anteriores e salve as duas escalações para revelar esta rodada.</div>', footer: footer('') };
+  return { title: roundMode ? `Revelar rodada ${round} · 2ª janela` : number === 3 ? 'Revelar o desempate' : `Revelar a ${number}ª janela`, body: `<div class="notice warning">As duas escalações serão publicadas ao mesmo tempo para todos os espectadores.${roundMode ? ' Não será possível mudar as duplas por estratégia após a confirmação.' : ''}</div>${TEAM_IDS.map((id) => `<h3 class="editor-section-title">${esc(teamById(editor.snapshot, id).name)}</h3><p class="editor-help">${(roundMode ? roundPairs(editor.snapshot, id, round) : windowState?.lineups?.[id] || []).map((pair, index) => `${roundMode ? 'Quadra ' : ''}${index + 1}. ${pair.map((pid) => esc(editor.snapshot.players.find((player) => player.id === pid)?.name || 'Não selecionado')).join(' + ')}`).join('<br>')}</p>`).join('')}`, footer: footer('<button class="primary-button" type="submit">Confirmar revelação</button>') };
 }
 
 function matchEditor(editor) {
@@ -373,26 +419,30 @@ function matchEditor(editor) {
   const live = match.status === 'live';
   const revealed = matchNames(snapshot, match, 'ressaca').length === 2;
   const decider = match.window === 3;
+  const roundReady = match.window !== 2 || roundState(snapshot, Math.ceil((match.number - 6) / 2)).eligible;
   const teamFields = (tiebreak = false) => TEAM_IDS.map((id) => `<label class="field"><span>${esc(teamById(snapshot, id).name)}</span><div class="score-stepper"><button type="button" class="icon-button" data-editor-action="step" data-input="${tiebreak ? 'tb_' : ''}${id}" data-step="-1" aria-label="Diminuir ${tiebreak ? 'tie-break' : 'placar'} de ${esc(teamById(snapshot, id).name)}">−</button><input type="number" name="${tiebreak ? 'tb_' : ''}${id}" min="0" max="${tiebreak || decider ? 99 : 8}" step="1" value="${Number(tiebreak ? match.tiebreak?.[id] || 0 : match.score[id])}" required aria-label="${tiebreak ? 'Tie-break' : 'Placar'} de ${esc(teamById(snapshot, id).name)}"><button type="button" class="icon-button" data-editor-action="step" data-input="${tiebreak ? 'tb_' : ''}${id}" data-step="1" aria-label="Aumentar ${tiebreak ? 'tie-break' : 'placar'} de ${esc(teamById(snapshot, id).name)}">+</button></div></label>`).join('');
-  const schedule = `<div class="editor-subform"><h3 class="editor-section-title" style="margin-top:0">Quadra e horário</h3><div class="form-grid"><label class="field"><span>Quadra</span><select name="court"><option value="1" ${match.court === 1 ? 'selected' : ''}>Quadra 1</option><option value="2" ${match.court === 2 ? 'selected' : ''}>Quadra 2</option></select></label>${field('scheduled_at', snapshot.event.timezone === 'America/Sao_Paulo' ? 'Horário de Brasília' : `Horário · ${esc(snapshot.event.timezone)}`, toLocalInput(match.scheduled_at, snapshot.event.timezone), 'datetime-local')}</div><div class="match-actions"><button type="submit" class="quiet-button" data-command="schedule">Salvar horário e quadra</button></div></div>`;
+  const schedule = `<div class="editor-subform"><h3 class="editor-section-title" style="margin-top:0">Quadra e horário</h3><div class="form-grid"><label class="field"><span>Quadra</span><select name="court" ${match.window === 2 ? 'disabled' : ''}><option value="1" ${match.court === 1 ? 'selected' : ''}>Quadra 1</option><option value="2" ${match.court === 2 ? 'selected' : ''}>Quadra 2</option></select></label>${field('scheduled_at', snapshot.event.timezone === 'America/Sao_Paulo' ? 'Horário de Brasília' : `Horário · ${esc(snapshot.event.timezone)}`, toLocalInput(match.scheduled_at, snapshot.event.timezone), 'datetime-local')}</div><div class="match-actions"><button type="submit" class="quiet-button" data-command="schedule">${match.window === 2 ? 'Salvar horário' : 'Salvar horário e quadra'}</button></div></div>`;
   let controls = '';
   if (!revealed) controls = '<div class="notice">Revele a escalação da janela para iniciar este jogo.</div>';
+  else if (!live && !finished && !roundReady) controls = '<div class="notice">Conclua os jogos anteriores antes de iniciar esta rodada.</div>';
   else if (!live && !finished) controls = '<div class="notice">Tudo pronto para entrar em quadra. Inicie o jogo para lançar os games.</div>';
   else controls = `<h3 class="editor-section-title" style="margin-top:0">${decider ? 'Pontos do super tie-break' : 'Games'}</h3><div class="score-inputs">${teamFields()}</div>${!decider ? `<div class="editor-subform"><label class="checkbox-field"><input name="has_tiebreak" type="checkbox" ${match.tiebreak ? 'checked' : ''}> Houve tie-break (7–7)</label><div id="tiebreakFields" class="score-inputs" ${match.tiebreak ? '' : 'hidden'}>${teamFields(true)}</div></div>` : ''}<p class="score-status" id="scoreStatus"></p>${finished ? `<div class="notice warning" style="margin-top:15px">Corrigir um resultado recalcula os pontos, o campeão e a necessidade de desempate.</div>${reasonField(true)}` : ''}`;
-  const buttons = finished ? '<button type="submit" class="danger-button" data-command="reopen" formnovalidate>Reabrir jogo</button><button type="submit" class="primary-button" data-command="finish">Confirmar correção</button>' : live ? '<button type="submit" class="quiet-button" data-command="score">Salvar placar</button><button type="submit" class="primary-button" data-command="finish">Encerrar jogo</button>' : revealed ? '<button type="submit" class="primary-button" data-command="start">Iniciar jogo</button>' : '';
+  const buttons = finished ? '<button type="submit" class="danger-button" data-command="reopen" formnovalidate>Reabrir jogo</button><button type="submit" class="primary-button" data-command="finish">Confirmar correção</button>' : live ? '<button type="submit" class="quiet-button" data-command="score">Salvar placar</button><button type="submit" class="primary-button" data-command="finish">Encerrar jogo</button>' : revealed && roundReady ? '<button type="submit" class="primary-button" data-command="start">Iniciar jogo</button>' : '';
   return { title: decider ? 'Desempate decisivo' : `Jogo ${String(match.number).padStart(2, '0')} · ${match.category}`, body: `<div class="match-editor-teams">${TEAM_IDS.map((id) => `<div><strong>${esc(teamById(snapshot, id).name)}</strong><small>${matchNames(snapshot, match, id).map(esc).join(' + ') || 'Aguardando escalação'}</small></div>`).join('')}</div>${controls}${!finished && !live ? schedule : ''}`, footer: footer(buttons) };
 }
 
 function editorPairs() {
-  const pairs = lineupCategories(state.editor.params.window).map(() => [null, null]);
+  const pairs = (Number(state.editor.params.window) === 2 ? [['A', 'B'], ['A', 'B']] : lineupCategories(state.editor.params.window)).map(() => [null, null]);
   $('editorForm').querySelectorAll('[data-pair-index]').forEach((select) => { pairs[Number(select.dataset.pairIndex)][Number(select.dataset.pairSide)] = select.value || null; });
   return pairs;
 }
 
 function updateLineupOptions() {
   const fields = [...$('editorForm').querySelectorAll('[data-pair-index]')];
+  if (!fields.length) return;
   const chosen = fields.map((select) => select.value).filter(Boolean);
-  fields.forEach((select) => [...select.options].forEach((option) => { option.disabled = Boolean(option.value && option.value !== select.value && chosen.includes(option.value)); }));
+  const previous = Number(state.editor.params.window) === 2 ? roundUsedPlayers(state.editor.snapshot, state.editor.params.team, state.editor.params.round) : new Set();
+  fields.forEach((select) => [...select.options].forEach((option) => { option.disabled = Boolean(option.value && (previous.has(option.value) || option.value !== select.value && chosen.includes(option.value))); }));
   const count = new Set(chosen).size;
   $('lineupSummary').textContent = `${count}/${fields.length} atletas escalados${count === fields.length ? ' · Escalação completa' : ' · Você pode salvar e terminar depois'}`;
 }
@@ -493,14 +543,18 @@ async function submitEditor(event) {
       await mutate('save_player', { player_id: editor.params.player, name: text('name'), replace: data.has('replace'), reason: text('reason') }, 'Atleta atualizado.');
     } else if (editor.type === 'lineup') {
       const pairs = editorPairs();
-      const error = validateLineup(editor.snapshot, editor.params.team, editor.params.window, pairs);
+      const roundMode = Number(editor.params.window) === 2;
+      const error = roundMode ? validateRoundLineup(editor.snapshot, editor.params.team, editor.params.round, pairs) : validateLineup(editor.snapshot, editor.params.team, editor.params.window, pairs);
       if (error) throw new Error(error);
-      await mutate('save_lineup', { window: Number(editor.params.window), team_id: editor.params.team, pairs, reason: text('reason') }, 'Escalação salva.');
+      if (roundMode) await mutate('save_round_lineup', { round: Number(editor.params.round), team_id: editor.params.team, pairs }, 'Duplas da rodada salvas.');
+      else await mutate('save_lineup', { window: Number(editor.params.window), team_id: editor.params.team, pairs, reason: text('reason') }, 'Escalação salva.');
     } else if (editor.type === 'reveal') {
-      await mutate('reveal_window', { window: Number(editor.params.window) }, 'As duas escalações foram reveladas juntas.');
+      if (Number(editor.params.window) === 2) await mutate('reveal_round', { round: Number(editor.params.round) }, 'As duas escalações da rodada foram reveladas juntas.');
+      else await mutate('reveal_window', { window: Number(editor.params.window) }, 'As duas escalações foram reveladas juntas.');
     } else if (editor.type === 'match') {
       const matchId = Number(editor.params.match);
-      if (command === 'schedule') await mutate('schedule_match', { match_id: matchId, court: number('court'), scheduled_at: fromLocalInput(text('scheduled_at'), editor.snapshot.event.timezone) }, 'Quadra e horário atualizados.');
+      const match = matchId === 13 ? editor.snapshot.decider : editor.snapshot.matches.find((item) => item.id === matchId);
+      if (command === 'schedule') await mutate('schedule_match', { match_id: matchId, court: match?.window === 2 ? match.court : number('court'), scheduled_at: fromLocalInput(text('scheduled_at'), editor.snapshot.event.timezone) }, 'Quadra e horário atualizados.');
       else if (command === 'start') await mutate('start_match', { match_id: matchId }, 'Jogo iniciado.');
       else if (command === 'reopen') {
         if (text('reason').length < 5) throw new Error('Informe o motivo para reabrir este resultado.');
@@ -523,7 +577,7 @@ document.addEventListener('click', (event) => {
   const action = event.target.closest('[data-action]');
   if (!action || action.disabled) return;
   if (action.dataset.action === 'retry') { poll(); return; }
-  openEditor(action.dataset.action, { team: action.dataset.team, player: action.dataset.player, window: Number(action.dataset.window), match: Number(action.dataset.match) });
+  openEditor(action.dataset.action, { team: action.dataset.team, player: action.dataset.player, window: Number(action.dataset.window), round: Number(action.dataset.round), match: Number(action.dataset.match) });
 });
 $('editorForm').addEventListener('submit', submitEditor);
 $('editorForm').addEventListener('input', () => { if (state.editor) state.editor.dirty = true; if (state.editor?.type === 'match') updateScoreFeedback(); });

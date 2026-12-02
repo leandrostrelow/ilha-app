@@ -75,6 +75,45 @@ export function validateLineup(snapshot, teamId, windowNumber, pairs, complete =
   return '';
 }
 
+export function roundState(snapshot, round) {
+  const number = Number(round);
+  const valid = Number.isInteger(number) && number >= 1 && number <= 3;
+  const matches = valid ? orderedMatches(snapshot).filter((match) => match.window === 2 && Math.ceil((match.number - 6) / 2) === number) : [];
+  const windowState = snapshot.windows?.find((item) => item.number === 2);
+  const revealed = (windowState?.revealed_rounds || []).includes(number);
+  const previous = snapshot.matches.filter((match) => match.window === 1 || match.window === 2 && Math.ceil((match.number - 6) / 2) < number);
+  const eligible = valid && previous.length === 6 + (number - 1) * 2 && previous.every((match) => match.status === 'finished');
+  return { matches, revealed, eligible, canEdit: eligible && !revealed, complete: matches.length === 2 && matches.every((match) => match.status === 'finished') };
+}
+
+export function roundPairs(snapshot, teamId, round) {
+  const pairs = snapshot.windows?.find((item) => item.number === 2)?.lineups?.[teamId] || [];
+  const start = (Number(round) - 1) * 2;
+  return [pairs[start] || [null, null], pairs[start + 1] || [null, null]];
+}
+
+export function roundUsedPlayers(snapshot, teamId, round) {
+  const earlierMatches = (snapshot.matches || []).filter((match) => match.window === 2 && Math.ceil((match.number - 6) / 2) < Number(round));
+  return new Set(earlierMatches.flatMap((match) => match.players?.[teamId] || []));
+}
+
+export function validateRoundLineup(snapshot, teamId, round, pairs, complete = false) {
+  if (![1, 2, 3].includes(Number(round)) || !Array.isArray(pairs) || pairs.length !== 2) return 'Cada rodada precisa de duas duplas A+B.';
+  const used = roundUsedPlayers(snapshot, teamId, round);
+  for (const pair of pairs) {
+    if (!Array.isArray(pair) || pair.length !== 2) return 'Cada dupla precisa de dois atletas.';
+    for (let side = 0; side < 2; side += 1) {
+      const id = pair[side];
+      if (!id) { if (complete) return 'Complete as duas duplas antes de revelar a rodada.'; continue; }
+      const player = snapshot.players.find((candidate) => candidate.id === id);
+      if (!player || player.team_id !== teamId || player.category !== (side === 0 ? 'A' : 'B')) return 'Selecione um atleta da equipe e categoria indicadas.';
+      if (used.has(id)) return 'Cada atleta só pode aparecer uma vez nesta janela.';
+      used.add(id);
+    }
+  }
+  return '';
+}
+
 export function scoreWinner(score, tiebreak = null, decider = false, tiebreakTarget = 7) {
   const left = Number(score?.ressaca), right = Number(score?.cachaca);
   if (![left, right].every((value) => Number.isInteger(value) && value >= 0)) return null;

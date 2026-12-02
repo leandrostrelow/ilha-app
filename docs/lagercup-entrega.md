@@ -26,3 +26,22 @@ O histórico remoto continha 253 migrations, terminando em `20261125180000_recei
 Não há mudanças em Edge Functions, pagamentos, reservas, Asaas ou notificações. A migration cria tabelas e funções exclusivas da Lager Cup e cadastra a edição autorizada com 24 atletas, 12 espaços sem duplas e placar 0–0. O seed não restaura nem apaga dados existentes.
 
 A publicação do site segue `docs/publicacao.md`: PR revisado, CI aprovado, build Git da `main` e `release:publish` com SHA completo. A atribuição automática do domínio permanece desativada.
+
+
+## Atualização do regulamento e da transmissão — 02/12/2026
+
+A edição passa a ocorrer em 05/12/2026. O regulamento informa que as equipes foram sorteadas pelo ChatGPT e detalha as sete partes fornecidas pela organização. Nitz fica na categoria A e PP na B, ambos na Cachaça, mantendo seis jogadores por categoria.
+
+A segunda janela é organizada em três rodadas de dois jogos. Cada rodada guarda duas duplas A+B por equipe em rascunho, revela as escolhas simultaneamente e só libera a próxima formação quando os dois jogos anteriores terminarem. Atletas já utilizados não podem ser escalados novamente nessa janela. As escolhas reveladas ficam bloqueadas para mudanças estratégicas. Reabrir um resultado anterior impede avanço até a conferência ser concluída, preservando os confrontos e o histórico existentes.
+
+O modo TV traz os elencos nas laterais, Ressaca à esquerda e Cachaça à direita, com categorias A/B. O placar geral e as duas quadras ficam no centro, com as marcas das equipes. As orientações de aquecimento, descanso, tolerância, substituição, W.O., abandono e interrupções constam no regulamento para condução pela organização; não há relógio automático para aplicação de penalidades.
+
+### Reconciliação da entrega anterior
+
+A migration local `20261202145716_lagercup_live_competition.sql` foi aplicada no alvo `lkqtgptebkgfwguykxhv` em produção pelo MCP como `20261202152305_lagercup_live_competition`. O conteúdo aprovado tem SHA-256 `a9fd324ea894ad0fb9cb6c01bf59939516e03a92f716334e14599afd56d6fac1`. A atualização seguinte é exclusivamente `20261202162634_lagercup_rounds_and_rules.sql`; não reaplicar a migration anterior nem a cadeia histórica.
+
+O preflight desta atualização encontrou a edição na revisão 1, placar 0–0, 24 atletas, nenhum confronto escalado e data inicial 04/12/2026. A nova migration confere o estado esperado antes de corrigir a data e as categorias, registra a alteração na auditoria e preserva os identificadores dos espaços de categoria. Ela deve ser revisada e testada antes da implantação separada.
+
+### Validação da atualização
+
+`pnpm run verify` aprovado. Testes independentes em PGlite descartável cobriram 22 cenários de rodadas, sigilo, auditoria, reabertura e migração protegida. Os 11 testes de modelo e a revisão de respostas assíncronas após sair da organização passaram. No navegador, a seleção de duas duplas por equipe foi salva e revelada conjuntamente, mantendo as próximas rodadas bloqueadas. Full HD e 4K exibiram os 24 nomes, duas logos e duas quadras sem rolagem; 390px não apresentou estouro horizontal. Todas as escritas de teste usaram banco local descartável.
