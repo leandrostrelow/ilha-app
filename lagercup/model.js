@@ -1,0 +1,122 @@
+export const TEAM_IDS = Object.freeze(['ressaca', 'cachaca']);
+export const PHASES = Object.freeze({ waiting: 'Aguardando início', window1: '1ª janela', interval: 'Intervalo', window2: '2ª janela', decider: 'Super tie-break decisivo', finished: 'Encerrado' });
+export const STATUS = Object.freeze({ awaiting_lineup: 'Aguardando escalação', scheduled: 'A seguir', live: 'Em quadra', finished: 'Encerrado' });
+
+export function escapeHtml(value) {
+  return String(value ?? '').replace(/[&<>"']/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]);
+}
+
+export function safeImageUrl(value, fallback = '') {
+  const url = String(value || '').trim();
+  if (/^\/(?!\/)[^\s]*$/.test(url) || /^https:\/\/[^\s]+$/i.test(url)) return url;
+  return fallback;
+}
+
+export function safeColor(value, fallback) {
+  return /^#[\da-f]{6}$/i.test(String(value || '')) ? value : fallback;
+}
+
+export function teamById(snapshot, id) {
+  return (snapshot?.teams || []).find((team) => team.id === id) || { id, name: id === 'ressaca' ? 'Ressaca' : 'Cachaça' };
+}
+
+export function matchNames(snapshot, match, teamId) {
+  if (match?.names_snapshot?.[teamId]?.length) return match.names_snapshot[teamId];
+  return (match?.players?.[teamId] || []).map((id) => snapshot.players.find((player) => player.id === id)?.name || 'Atleta');
+}
+
+export function orderedMatches(snapshot) {
+  return [...(snapshot?.matches || [])].sort((left, right) => left.sequence - right.sequence || left.court - right.court || left.number - right.number);
+}
+
+export function courtMatch(snapshot, court) {
+  const matches = orderedMatches(snapshot);
+  if (snapshot.decider?.enabled) matches.push(snapshot.decider);
+  return matches.find((match) => match.court === court && match.status === 'live') || matches.find((match) => match.court === court && match.status !== 'finished') || (snapshot.decider?.enabled && snapshot.decider.court === court && snapshot.decider.status === 'finished' ? snapshot.decider : null);
+}
+
+export function publicSnapshot(snapshot) {
+  const projected = { ...snapshot, windows: (snapshot.windows || []).map(({ lineups, ...windowState }) => windowState) };
+  delete projected.audit;
+  return projected;
+}
+
+export function playerProgress(snapshot, id) {
+  const matches = (snapshot?.matches || []).filter((match) => TEAM_IDS.some((team) => (match.players?.[team] || []).includes(id)));
+  const completed = matches.filter((match) => match.status === 'finished').length;
+  const deciderLive = snapshot.decider?.enabled && snapshot.decider.status === 'live' && TEAM_IDS.some((team) => (snapshot.decider.players?.[team] || []).includes(id));
+  if (deciderLive) return { label: 'No desempate · 2/2', status: 'live', completed };
+  if (matches.some((match) => match.status === 'live')) return { label: 'Em quadra', status: 'live', completed };
+  if (completed === 2) return { label: '2/2 jogos', status: 'finished', completed };
+  if (completed) return { label: `${completed}/2 jogos`, status: 'played', completed };
+  if (matches.some((match) => match.status === 'scheduled')) return { label: 'Escalado', status: 'scheduled', completed };
+  return { label: 'Aguardando', status: 'waiting', completed };
+}
+
+export function lineupCategories(windowNumber) {
+  if (Number(windowNumber) === 3) return [['A', 'B']];
+  return Number(windowNumber) === 1 ? [['A', 'A'], ['A', 'A'], ['A', 'A'], ['B', 'B'], ['B', 'B'], ['B', 'B']] : Array.from({ length: 6 }, () => ['A', 'B']);
+}
+
+export function validateLineup(snapshot, teamId, windowNumber, pairs, complete = false) {
+  const categories = lineupCategories(windowNumber);
+  if (!Array.isArray(pairs) || pairs.length !== categories.length) return 'Confira a quantidade de duplas.';
+  const used = new Set();
+  for (let row = 0; row < pairs.length; row += 1) {
+    for (let side = 0; side < 2; side += 1) {
+      const id = pairs[row]?.[side];
+      if (!id) { if (complete) return 'Complete todas as duplas antes de revelar.'; continue; }
+      const player = snapshot.players.find((candidate) => candidate.id === id);
+      if (!player || player.team_id !== teamId || player.category !== categories[row][side]) return 'Selecione um atleta da equipe e categoria indicadas.';
+      if (used.has(id)) return 'Cada atleta só pode aparecer uma vez nesta janela.';
+      used.add(id);
+    }
+  }
+  return '';
+}
+
+export function scoreWinner(score, tiebreak = null, decider = false, tiebreakTarget = 7) {
+  const left = Number(score?.ressaca), right = Number(score?.cachaca);
+  if (![left, right].every((value) => Number.isInteger(value) && value >= 0)) return null;
+  if (decider) return Math.max(left, right) >= 10 && Math.abs(left - right) === 2 ? (left > right ? 'ressaca' : 'cachaca') : (Math.max(left, right) === 10 && Math.min(left, right) <= 8 ? (left > right ? 'ressaca' : 'cachaca') : null);
+  if (Math.max(left, right) !== 8 || Math.min(left, right) > 7) return null;
+  const winner = left > right ? 'ressaca' : 'cachaca';
+  if (Math.min(left, right) < 7) return tiebreak ? null : winner;
+  const a = Number(tiebreak?.ressaca), b = Number(tiebreak?.cachaca);
+  if (!tiebreak || ![a, b].every((value) => Number.isInteger(value) && value >= 0)) return null;
+  const target = Number(tiebreakTarget) || 7;
+  const legal = Math.max(a, b) === target && Math.min(a, b) <= target - 2 || Math.max(a, b) > target && Math.abs(a - b) === 2;
+  return legal && (a > b ? 'ressaca' : 'cachaca') === winner ? winner : null;
+}
+
+export function eventDates(event) {
+  const format = (date) => new Intl.DateTimeFormat('pt-BR', { day: 'numeric', month: 'long', timeZone: 'UTC' }).format(new Date(`${date}T12:00:00Z`));
+  try { return event.start_date === event.end_date ? format(event.start_date) : `${format(event.start_date)} — ${format(event.end_date)}`; } catch { return 'Datas a definir'; }
+}
+
+export function matchTime(match, timezone = 'America/Sao_Paulo') {
+  if (!match?.scheduled_at) return 'Horário a definir';
+  try { return new Intl.DateTimeFormat('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', timeZone: timezone }).format(new Date(match.scheduled_at)); } catch { return 'Horário a definir'; }
+}
+
+export function toLocalInput(iso, timezone = 'America/Sao_Paulo') {
+  if (!iso) return '';
+  try {
+    const parts = new Intl.DateTimeFormat('sv-SE', { timeZone: timezone, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(new Date(iso));
+    const part = (type) => parts.find((item) => item.type === type)?.value;
+    return `${part('year')}-${part('month')}-${part('day')}T${part('hour')}:${part('minute')}`;
+  } catch { return ''; }
+}
+
+export function fromLocalInput(value, timezone = 'America/Sao_Paulo') {
+  if (!value) return null;
+  // Resolve the chosen wall clock in the event timezone, regardless of the operator's device.
+  const desired = Date.parse(`${value}:00Z`);
+  if (!Number.isFinite(desired)) throw new Error('Informe uma data e um horário válidos.');
+  let resolved = desired;
+  for (let pass = 0; pass < 3; pass += 1) {
+    const represented = Date.parse(`${toLocalInput(new Date(resolved).toISOString(), timezone)}:00Z`);
+    resolved += desired - represented;
+  }
+  return new Date(resolved).toISOString();
+}
