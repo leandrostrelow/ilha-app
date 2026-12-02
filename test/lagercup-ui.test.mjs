@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { escapeHtml, safeImageUrl, safeColor, scoreWinner, validateLineup, matchNames, courtMatch, publicSnapshot, playerProgress, toLocalInput, fromLocalInput } from '../lagercup/model.js';
+import { escapeHtml, safeImageUrl, safeColor, scoreWinner, validateLineup, validateRoundLineup, roundState, roundPairs, roundUsedPlayers, eventDates, matchNames, courtMatch, publicSnapshot, playerProgress, toLocalInput, fromLocalInput } from '../lagercup/model.js';
 
 const players = ['ressaca', 'cachaca'].flatMap((team_id) => ['A', 'B'].flatMap((category) => Array.from({ length: 6 }, (_, n) => ({ id: `${team_id}-${category}-${n + 1}`, name: `Atleta ${team_id} ${category}${n + 1}`, team_id, category }))));
 const snapshot = { players, matches: [], decider: { enabled: false } };
@@ -85,4 +85,54 @@ test('Lager Cup escapes names and rejects executable/image URLs or malformed col
   assert.equal(safeImageUrl('/lagercup/assets/logo.png'), '/lagercup/assets/logo.png');
   assert.equal(safeImageUrl('https://example.com/logo.png'), 'https://example.com/logo.png');
   assert.equal(safeColor('red; background:url(evil)', '#c00058'), '#c00058');
+});
+
+
+test('Lager Cup unlocks each mixed round only after every previous game is finished', () => {
+  const state = { ...snapshot, windows: [{ number: 2, revealed_rounds: [] }], matches: Array.from({ length: 12 }, (_, index) => ({ id: index + 1, number: index + 1, sequence: Math.floor(index / 2) + 1, court: index % 2 + 1, window: index < 6 ? 1 : 2, status: index < 6 ? 'finished' : 'awaiting_lineup', players: { ressaca: [], cachaca: [] } })) };
+  assert.equal(roundState(state, 1).canEdit, true);
+  assert.equal(roundState(state, 2).canEdit, false);
+  state.windows[0].revealed_rounds = [1];
+  assert.equal(roundState(state, 1).canEdit, false, 'Revelação fecha a edição estratégica');
+  state.matches[6].status = 'finished';
+  assert.equal(roundState(state, 2).canEdit, false, 'Um jogo encerrado não libera a rodada seguinte');
+  state.matches[7].status = 'finished';
+  assert.equal(roundState(state, 2).canEdit, true);
+  state.matches[8].status = 'finished';
+  state.matches[9].status = 'finished';
+  assert.equal(roundState(state, 3).canEdit, true);
+  state.matches[0].status = 'scheduled';
+  assert.equal(roundState(state, 3).canEdit, false, 'Reabertura da janela 1 também bloqueia a progressão');
+  state.matches[0].status = 'finished';
+  state.matches[6].status = 'scheduled';
+  assert.equal(roundState(state, 3).canEdit, false, 'Reabertura de rodada anterior bloqueia a progressão');
+  assert.equal(roundState(state, 4).canEdit, false);
+});
+
+test('Lager Cup mixed rounds validate two pairs and exclude athletes already used in this window', () => {
+  const state = { ...snapshot, windows: [{ number: 2, revealed: true, revealed_rounds: [1], lineups: { ressaca: [['ressaca-A-1', 'ressaca-B-1'], ['ressaca-A-2', 'ressaca-B-2'], [null, null], [null, null], [null, null], [null, null]] } }], matches: [{ id: 7, number: 7, window: 2, players: { ressaca: ['ressaca-A-1', 'ressaca-B-1'] } }, { id: 8, number: 8, window: 2, players: { ressaca: ['ressaca-A-2', 'ressaca-B-2'] } }] };
+  assert.deepEqual(roundPairs(state, 'ressaca', 2), [[null, null], [null, null]]);
+  assert.equal(roundUsedPlayers(state, 'ressaca', 2).size, 4);
+  assert.equal(roundUsedPlayers(state, 'ressaca', 1).size, 0);
+  const valid = [['ressaca-A-3', 'ressaca-B-3'], ['ressaca-A-4', 'ressaca-B-4']];
+  assert.equal(validateRoundLineup(state, 'ressaca', 2, valid, true), '');
+  assert.match(validateRoundLineup(state, 'ressaca', 2, [['ressaca-A-1', 'ressaca-B-3'], valid[1]], true), /uma vez/);
+  assert.match(validateRoundLineup(state, 'ressaca', 2, [valid[0], valid[0]], true), /uma vez/);
+  assert.match(validateRoundLineup(state, 'ressaca', 2, [['cachaca-A-3', 'ressaca-B-3'], valid[1]], true), /equipe/);
+  assert.match(validateRoundLineup(state, 'ressaca', 2, [['ressaca-B-3', 'ressaca-A-3'], valid[1]], true), /categoria/);
+  assert.equal(validateRoundLineup(state, 'ressaca', 2, [[null, null], [null, null]]), '');
+  assert.match(validateRoundLineup(state, 'ressaca', 2, [[null, null], [null, null]], true), /Complete/);
+  assert.match(validateRoundLineup(state, 'ressaca', 2, valid.concat(valid)), /duas duplas/);
+});
+
+test('Lager Cup partially revealed window does not retain future draft pairs on logout', () => {
+  const privateState = { ...snapshot, audit: [{ reason: 'private' }], windows: [{ number: 2, revealed: true, revealed_rounds: [1], lineups: { ressaca: [['published-A', 'published-B'], ['published-C', 'published-D'], ['secret-future-A', 'secret-future-B']] } }] };
+  const projected = publicSnapshot(privateState);
+  assert.deepEqual(projected.windows[0], { number: 2, revealed: true, revealed_rounds: [1] });
+  assert.doesNotMatch(JSON.stringify(projected), /secret-future|private/);
+  assert.ok(privateState.windows[0].lineups);
+});
+
+test('Lager Cup displays one event day without repeating the date', () => {
+  assert.equal(eventDates({ start_date: '2026-12-05', end_date: '2026-12-05' }), '5 de dezembro');
 });
