@@ -112,7 +112,7 @@ function acceptSnapshot(snapshot, force = false) {
   const changed = force || !state.snapshot || Number(snapshot.revision) !== Number(state.snapshot.revision);
   const previous = state.snapshot;
   state.snapshot = snapshot;
-  if (state.editor && state.editor.type !== 'login' && Number(snapshot.revision) !== Number(state.editor.revision)) {
+  if (state.editor && !['login', 'unlock'].includes(state.editor.type) && Number(snapshot.revision) !== Number(state.editor.revision)) {
     state.editor.conflict = true;
     $('editorConflict').hidden = false;
     updateSubmitState();
@@ -189,7 +189,7 @@ function renderScore(previous) {
     const team = teamById(snapshot, id);
     return `<div class="score-team${right ? ' right' : ''}"><img src="${esc(teamLogo(id))}" alt="" width="112" height="105"><div class="team-label"><h2>${esc(team.name)}</h2><small>${snapshot.players.filter((player) => player.team_id === id).length} atletas</small></div></div>`;
   };
-  $('scoreboard').innerHTML = `<div class="score-top"><span class="phase-pill ${['window1', 'window2', 'decider'].includes(summary.phase) ? 'live' : ''}">${esc(PHASES[summary.phase] || 'Lager Cup')}</span><span>Placar geral</span></div><div class="score-content">${teamBlock('ressaca', false)}<div class="score-numbers" aria-label="${esc(teamById(snapshot, 'ressaca').name)} ${score.ressaca} pontos, ${esc(teamById(snapshot, 'cachaca').name)} ${score.cachaca} pontos"><strong class="score-number ${previous && previous.summary.totals.ressaca !== score.ressaca ? 'changed' : ''}">${score.ressaca}</strong><span class="score-divider">:</span><strong class="score-number ${previous && previous.summary.totals.cachaca !== score.cachaca ? 'changed' : ''}">${score.cachaca}</strong></div>${teamBlock('cachaca', true)}</div><div class="score-footer"><span>${summary.phase === 'decider' ? '<strong>Empate em 12–12.</strong> Decisão no super tie-break.' : summary.phase === 'finished' ? '<strong>Disputa concluída</strong>' : '<strong>13 pontos</strong> para conquistar a taça'}</span><div class="score-progress" aria-label="${completed} de 12 jogos concluídos">${Array.from({ length: 12 }, (_, index) => `<i class="${index < completed ? 'done' : ''}"></i>`).join('')}<span><strong>${completed}/12</strong> jogos</span></div></div>${champion ? `<div class="champion-banner"><span aria-hidden="true">★</span>${esc(champion.name)} é campeã!${completed < 12 ? ' · A disputa continua até o 12º jogo' : ''}</div>` : ''}`;
+  $('scoreboard').innerHTML = `<div class="score-top"><span class="phase-pill ${['window1', 'window2', 'decider'].includes(summary.phase) ? 'live' : ''}">${esc(PHASES[summary.phase] || 'Lager Cup')}</span><span>Placar geral</span></div><div class="score-content">${teamBlock('ressaca', false)}<div class="score-numbers" aria-label="${esc(teamById(snapshot, 'ressaca').name)} ${score.ressaca} pontos, ${esc(teamById(snapshot, 'cachaca').name)} ${score.cachaca} pontos"><strong class="score-number ${previous && previous.summary.totals.ressaca !== score.ressaca ? 'changed' : ''}">${score.ressaca}</strong><span class="score-divider">:</span><strong class="score-number ${previous && previous.summary.totals.cachaca !== score.cachaca ? 'changed' : ''}">${score.cachaca}</strong></div>${teamBlock('cachaca', true)}</div><div class="score-footer"><span>${summary.phase === 'decider' ? '<strong>Empate em 12–12.</strong> Decisão no super tie-break.' : summary.phase === 'finished' ? '<strong>Disputa concluída</strong>' : '<strong>13 pontos</strong> para conquistar o troféu'}</span><div class="score-progress" aria-label="${completed} de 12 jogos concluídos">${Array.from({ length: 12 }, (_, index) => `<i class="${index < completed ? 'done' : ''}"></i>`).join('')}<span><strong>${completed}/12</strong> jogos</span></div></div>${champion ? `<div class="champion-banner"><span aria-hidden="true">★</span>${esc(champion.name)} é campeã!${completed < 12 ? ' · A disputa continua até o 12º jogo' : ''}</div>` : ''}`;
 }
 
 function renderCourt(court) {
@@ -205,7 +205,7 @@ function renderCourt(court) {
   };
   const revealed = matchNames(snapshot, match, 'ressaca').length > 0;
   const label = live ? 'Em andamento' : STATUS[match.status] || 'A seguir';
-  return `<article class="court-card ${live ? 'live' : ''}">${heading}<div class="court-pairings">${pair('ressaca')}<div class="court-score-wrap"><div class="court-score"><strong class="game-value">${revealed ? Number(match.score.ressaca) : '—'}</strong><span>:</span><strong class="game-value">${revealed ? Number(match.score.cachaca) : '—'}</strong></div><small>${decider ? 'pontos · super TB' : 'games'}</small>${match.tiebreak ? `<div class="tiebreak-inline">TB ${Number(match.tiebreak.ressaca)}–${Number(match.tiebreak.cachaca)}</div>` : ''}</div>${pair('cachaca')}</div><div class="court-bottom"><span><strong>${esc(label)}</strong> · ${decider ? 'Vale a taça' : `${match.points} ${match.points === 1 ? 'ponto' : 'pontos'} por vitória`}</span>${state.admin ? adminButton('match', 'Gerenciar jogo ↗', `data-match="${match.id}"`) : `<span>${esc(matchTime(match, snapshot.event.timezone))}</span>`}</div></article>`;
+  return `<article class="court-card ${live ? 'live' : ''}">${heading}<div class="court-pairings">${pair('ressaca')}<div class="court-score-wrap"><div class="court-score"><strong class="game-value">${revealed ? Number(match.score.ressaca) : '—'}</strong><span>:</span><strong class="game-value">${revealed ? Number(match.score.cachaca) : '—'}</strong></div><small>${decider ? 'pontos · super TB' : 'games'}</small>${match.tiebreak ? `<div class="tiebreak-inline">TB ${Number(match.tiebreak.ressaca)}–${Number(match.tiebreak.cachaca)}</div>` : ''}</div>${pair('cachaca')}</div><div class="court-bottom"><span><strong>${esc(label)}</strong> · ${decider ? 'Vale o troféu' : `${match.points} ${match.points === 1 ? 'ponto' : 'pontos'} por vitória`}</span>${state.admin ? adminButton('match', 'Gerenciar jogo ↗', `data-match="${match.id}"`) : `<span>${esc(matchTime(match, snapshot.event.timezone))}</span>`}</div></article>`;
 }
 
 function renderTicker() {
@@ -311,12 +311,7 @@ async function enterOrganization() {
   try {
     state.session = storedSession();
     if (!state.session) { openEditor('login'); return; }
-    const snapshot = await rpc('lagercup_admin_state', {}, true);
-    if (epoch !== state.modeEpoch) return;
-    state.modeEpoch += 1;
-    state.admin = true;
-    acceptSnapshot(snapshot, true);
-    notify('Modo organização ativado. Edite diretamente nesta página.');
+    openEditor('unlock');
   } catch (error) {
     if (epoch !== state.modeEpoch) return;
     if (error.status === 401) { state.session = null; openEditor('login'); }
@@ -353,12 +348,12 @@ function footer(buttons = '<button class="primary-button" type="submit">Salvar a
 }
 
 function openEditor(type, params = {}) {
-  if (type !== 'login' && (!state.admin || !state.snapshot || tvMode)) return;
+  if (!['login', 'unlock'].includes(type) && (!state.admin || !state.snapshot || tvMode)) return;
   state.editor = { type, params, revision: state.snapshot?.revision, snapshot: state.snapshot ? structuredClone(state.snapshot) : null, dirty: false, conflict: false };
   $('editorError').hidden = true;
   $('editorConflict').hidden = true;
   $('editorEyebrow').textContent = type === 'login' ? 'ACESSO DA EQUIPE' : 'ORGANIZAÇÃO';
-  const templates = { login: loginEditor, event: eventEditor, team: teamEditor, player: playerEditor, lineup: lineupEditor, match: matchEditor, reveal: revealEditor };
+  const templates = { unlock: unlockEditor, login: loginEditor, event: eventEditor, team: teamEditor, player: playerEditor, lineup: lineupEditor, match: matchEditor, reveal: revealEditor };
   const result = templates[type]?.(state.editor);
   if (!result) return;
   $('editorTitle').textContent = result.title;
@@ -367,6 +362,10 @@ function openEditor(type, params = {}) {
   if (!$('editorDialog').open) $('editorDialog').showModal();
   if (type === 'lineup') updateLineupOptions();
   if (type === 'match') updateScoreFeedback();
+}
+
+function unlockEditor() {
+  return { title: 'Senha da organização', body: `<div class="form-grid">${field('organizer_pin', 'Senha do torneio', '', 'password', 'required maxlength="64" autocomplete="off" autofocus', true)}</div>`, footer: footer('<button class="primary-button" type="submit">Liberar organização</button>') };
 }
 
 function loginEditor() {
@@ -522,6 +521,18 @@ async function submitEditor(event) {
         const session = await request('/auth/v1/token?grant_type=password', { email: text('email'), password: String(data.get('password') || '') });
         if (epoch !== state.modeEpoch || state.editor !== editor) return;
         keepSession(session);
+        openEditor('unlock');
+      } finally { state.pending = false; updateSubmitState(); }
+      return;
+    }
+    if (editor.type === 'unlock') {
+      const epoch = state.modeEpoch;
+      state.pending = true;
+      updateSubmitState();
+      try {
+        const allowed = await rpc('lagercup_verify_organizer_pin', { p_pin: String(data.get('organizer_pin') || '') }, true);
+        if (epoch !== state.modeEpoch || state.editor !== editor) return;
+        if (!allowed) throw new Error('Senha do torneio incorreta.');
         const snapshot = await rpc('lagercup_admin_state', {}, true);
         if (epoch !== state.modeEpoch || state.editor !== editor) return;
         state.modeEpoch += 1;
@@ -627,7 +638,7 @@ window.addEventListener('storage', (event) => {
   if (!next || next.user?.id !== state.session?.user?.id) {
     state.modeEpoch += 1;
     if (state.admin) leaveOrganization();
-    else if (state.editor?.type === 'login') closeEditor(true);
+    else if (['login', 'unlock'].includes(state.editor?.type)) closeEditor(true);
   }
   state.session = next;
 });
