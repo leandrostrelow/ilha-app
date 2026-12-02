@@ -61,9 +61,10 @@ test('Lager Cup preserves historical display names and gives live court priority
 });
 
 test('Lager Cup public memory discards private lineup drafts on leaving organization', () => {
-  const privateState = { ...snapshot, revision: 4, windows: [{ number: 1, revealed: false, lineups: { ressaca: [['secret-player', null]] } }] };
+  const privateState = { ...snapshot, revision: 4, audit: [{ actor: 'private-user-id', reason: 'Motivo privado' }], windows: [{ number: 1, revealed: false, lineups: { ressaca: [['secret-player', null]] } }] };
   const publicState = publicSnapshot(privateState);
   assert.equal('lineups' in publicState.windows[0], false);
+  assert.equal('audit' in publicState, false);
   assert.deepEqual(publicState.windows[0], { number: 1, revealed: false });
   assert.equal(publicState.revision, 4);
   assert.ok(privateState.windows[0].lineups, 'Sanear a resposta pública não deve mutar um rascunho privado aberto');

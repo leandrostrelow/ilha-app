@@ -36,7 +36,9 @@ export function courtMatch(snapshot, court) {
 }
 
 export function publicSnapshot(snapshot) {
-  return { ...snapshot, windows: (snapshot.windows || []).map(({ lineups, ...windowState }) => windowState) };
+  const projected = { ...snapshot, windows: (snapshot.windows || []).map(({ lineups, ...windowState }) => windowState) };
+  delete projected.audit;
+  return projected;
 }
 
 export function playerProgress(snapshot, id) {
