@@ -91,6 +91,9 @@
 .tv-mode .scoreboard:has(.champion-banner) .score-numbers{font-size:6.5vw}
 .tv-mode .court-grid{grid-template-columns:1fr 1fr;gap:.9vw;margin:0}
 .tv-mode .court-card{border-radius:.9vw}
+.tv-mode .court-card[data-court="1"]{background:linear-gradient(125deg,#541c38 0%,#281831 54%,#161934 100%);border-color:#a9577455}
+.tv-mode .court-card[data-court="2"]{background:linear-gradient(125deg,#183e79 0%,#1b2b58 54%,#151d3e 100%);border-color:#658cda55}
+.tv-mode .court-card.live{border-color:#f0cb8277}
 .tv-mode .court-heading{padding:.7vh .8vw}
 .tv-mode .court-heading h3{font-size:1.3vw}
 .tv-mode .court-meta{font-size:.65vw;gap:.5vw}
@@ -98,6 +101,7 @@
 .tv-mode .court-pairings{padding:.7vh .8vw;gap:.5vw;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr)}
 .tv-mode .team-marker{font-size:.6vw;margin-bottom:.5vh}
 .tv-mode .player-name{font-size:1.05vw;line-height:1.2}
+.tv-mode .court-players .player-name+.player-name{color:#ffd28a}
 .tv-mode .awaiting-pair{font-size:.92vw}
 .tv-mode .court-score{font-size:2.6vw;gap:.35vw}
 .tv-mode .court-score>span:not(.game-value){font-size:1.2vw}
@@ -110,24 +114,33 @@
 .tv-history-heading{display:flex;justify-content:space-between;align-items:center;gap:.6vw;padding:.7vh .8vw;border-bottom:1px solid var(--line);flex-shrink:0}
 .tv-history-heading h2{font-size:1vw;font-weight:700}
 .tv-history-heading>span{font-size:.65vw;color:var(--muted)}
-.tv-history-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.9vw;min-height:0;flex:1;padding:0 .8vw .5vh}
-.tv-history-court{min-width:0;min-height:0;display:flex;flex-direction:column}
-.tv-history-labels{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);align-items:center;gap:.5vw;padding:.6vh 0;color:var(--muted);font-size:.65vw;flex-shrink:0}
-.tv-history-labels h3{font-size:.7vw;font-weight:600;color:var(--ink)}
-.tv-history-labels>span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;border-left:.2vw solid var(--ressaca);padding-left:.3vw}
-.tv-history-labels>span:last-child{text-align:right;border-left:0;border-right:.2vw solid var(--cachaca);padding:0 .3vw 0 0}
-.tv-history-list{display:grid;grid-template-rows:repeat(7,minmax(0,1fr));min-height:0;flex:1}
-.tv-history-row{display:flex;flex-direction:column;justify-content:center;gap:.2vh;border-top:1px solid #ffffff10;min-height:0;padding:.3vh 0}
-.tv-history-meta{display:flex;justify-content:space-between;gap:.3vw;color:var(--muted);font-size:.58vw;line-height:1.15}
-.tv-history-result{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);align-items:center;gap:.5vw;min-width:0}
-.tv-history-pair{display:flex;flex-direction:column;min-width:0;font-size:.8vw;line-height:1.12;color:var(--muted);overflow-wrap:anywhere}
+.tv-history-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:1vw;min-height:0;flex:1;padding:.7vh .65vw}
+.tv-history-court{min-width:0;min-height:0;display:flex;flex-direction:column;--history-tone:#63243d;--history-border:#ad607544}
+.tv-history-court[data-court="2"]{--history-tone:#234c86;--history-border:#6794d655}
+.tv-history-labels{display:flex;align-items:center;gap:.5vw;padding:0 .5vw .7vh;color:var(--muted);font-size:.65vw;flex-shrink:0}
+.tv-history-labels h3{font-size:.8vw;font-weight:700;color:var(--ink);margin-right:auto}
+.tv-history-labels>span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tv-history-list{display:grid;grid-template-rows:repeat(var(--history-rows,3),minmax(0,1fr));gap:.6vh;min-height:0;flex:1}
+.tv-history-row{display:grid;grid-template-columns:2.8vw minmax(0,1fr);align-items:center;gap:.5vw;min-height:0;padding:.3vh .5vw;border:1px solid var(--history-border);border-radius:.4vw;background:linear-gradient(105deg,color-mix(in srgb,var(--history-tone) 50%,#101735),#151c36 80%)}
+.tv-history-meta{display:flex;flex-direction:column;justify-content:center;gap:.25vh;color:var(--muted);font-size:.6vw;line-height:1.1;border-right:1px solid #ffffff15;align-self:stretch;padding-right:.35vw}
+.tv-history-meta strong{font-size:.8vw;color:var(--ink)}
+.tv-history-result{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);align-items:center;gap:.4vw;min-width:0}
+.tv-history-pair{min-width:0;font-size:.78vw;font-weight:600;line-height:1.2;color:var(--ink);overflow-wrap:anywhere}
+.tv-history-pair>span+span{color:#ffd28a}
+.tv-history-pair>span+span::before{content:" + ";color:#a7b1ca;font-weight:400}
 .tv-history-pair.cachaca{text-align:right}
-.tv-history-pair.won{color:var(--ink);font-weight:600}
-.tv-history-score{display:flex;align-items:center;gap:.3vw;font-family:'Barlow Condensed',Impact,sans-serif;font-size:1.35vw;line-height:1;font-variant-numeric:tabular-nums;white-space:nowrap}
-.tv-history-score>span{font-size:.75vw;color:var(--muted)}
-.tv-history-score strong{font-weight:600;color:var(--muted)}
-.tv-history-score .won{color:#f2d5a0;font-weight:800}
-.tv-history-empty{font-size:.8vw;color:var(--muted);padding:1.4vh 0;grid-row:1/-1}
+.tv-history-score-wrap{text-align:center;min-width:4.3vw}
+.tv-history-score-wrap>small{display:block;color:var(--muted);font-size:.52vw;line-height:1.1;margin-top:.15vh;white-space:nowrap}
+.tv-history-score{display:flex;justify-content:center;align-items:center;gap:.25vw;font-family:'Barlow Condensed',Impact,sans-serif;font-size:1.15vw;line-height:1;font-variant-numeric:tabular-nums;white-space:nowrap}
+.tv-history-score>span{font-family:Barlow,Arial,sans-serif;font-size:.75vw;color:var(--muted)}
+.tv-history-score strong{font-weight:600;color:#ccd3e7;min-width:1.1em;padding:.1vh .15vw}
+.tv-history-score .won{color:#fff4cf;background:#d9ad4c24;border-radius:.2vw;font-weight:800}
+.tv-history.spacious .tv-history-pair{font-size:.95vw}
+.tv-history.spacious .tv-history-score{font-size:1.65vw}
+.tv-history.spacious .tv-history-meta strong{font-size:.95vw}
+.tv-history.spacious .tv-history-meta{font-size:.68vw}
+.tv-history.spacious .tv-history-score-wrap>small{font-size:.6vw}
+.tv-history-empty{font-size:.8vw;color:var(--muted);padding:1.4vh .5vw;grid-row:1/-1}
 .tv-mode .tv-ticker{grid-column:1/-1;gap:1.1vw}
 .tv-mode .ticker-item{padding:.7vh 1vw;gap:.8vw}
 .tv-mode .ticker-item strong{font-size:.6vw}
