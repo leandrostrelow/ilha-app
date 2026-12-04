@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { escapeHtml, safeImageUrl, safeColor, scoreWinner, validateLineup, validateRoundLineup, roundState, roundPairs, roundUsedPlayers, availableLineupPlayers, playerWithdrawn, roundCategories, courtLineupState, canPreserveLineupDraft, eventDates, matchNames, courtMatch, publicSnapshot, playerProgress, toLocalInput, fromLocalInput } from '../lagercup/model.js';
+import { escapeHtml, safeImageUrl, safeColor, scoreWinner, validateLineup, validateRoundLineup, roundState, roundPairs, roundUsedPlayers, availableLineupPlayers, playerWithdrawn, roundCategories, courtLineupState, matchLineupState, canPreserveLineupDraft, eventDates, matchNames, courtMatch, publicSnapshot, playerProgress, toLocalInput, fromLocalInput } from '../lagercup/model.js';
 
 const players = ['ressaca', 'cachaca'].flatMap((team_id) => ['A', 'B'].flatMap((category) => Array.from({ length: 6 }, (_, n) => ({ id: `${team_id}-${category}-${n + 1}`, name: `Atleta ${team_id} ${category}${n + 1}`, team_id, category }))));
 const snapshot = { players, matches: [], decider: { enabled: false } };
@@ -359,4 +359,77 @@ test('Lager Cup other-court progression preserves valid local choices but reject
   assert.equal(canPreserveLineupDraft(previous, fresh, params, pairs), true);
   fresh.windows[1].lineups.ressaca[4] = ['ressaca-A-1', 'ressaca-B-2'];
   assert.equal(canPreserveLineupDraft(previous, fresh, params, pairs), false);
+});
+
+test('Lager Cup match editor keeps both first-round selections sealed and reveals only after both teams', () => {
+  const state = captainFixture();
+  state.lineup_mode = 'shared_sealed';
+  const match = state.matches[1];
+  const metadata = state.windows[0].rounds[0];
+  let lineup = matchLineupState(state, match);
+  assert.equal(lineup.round, 1);
+  assert.equal(lineup.court, 2);
+  assert.equal(lineup.blind, true);
+  assert.equal(lineup.teams.ressaca.canEdit, true);
+  metadata.submitted.ressaca = [true, true];
+  state.windows[0].lineups.ressaca[1] = ['ressaca-B-1', 'ressaca-B-2'];
+  lineup = matchLineupState(state, match);
+  assert.equal(lineup.teams.ressaca.canEdit, false);
+  assert.deepEqual(lineup.teams.ressaca.names, [], 'Even an organization snapshot must not display sealed choices');
+  assert.equal(lineup.teams.cachaca.canEdit, true);
+  assert.equal(lineup.canReveal, false);
+  metadata.submitted.cachaca = [true, true];
+  metadata.can_reveal = true;
+  metadata.can_reveal_courts = [true, true];
+  assert.equal(matchLineupState(state, match).canReveal, true);
+});
+
+test('Lager Cup match controls move from winner announcement to opponent response to published game', () => {
+  const state = captainFixture(2, 2);
+  state.lineup_mode = 'shared_sealed';
+  const match = state.matches[8], metadata = state.windows[1].rounds[1];
+  state.matches[7].status = 'live';
+  metadata.eligible_courts = [true, false];
+  let lineup = matchLineupState(state, match);
+  assert.equal(lineup.blind, false);
+  assert.equal(lineup.teams.ressaca.canEdit, true);
+  assert.equal(lineup.teams.cachaca.waiting, true);
+  assert.equal(lineup.teams.cachaca.canEdit, false);
+  metadata.submitted.ressaca[0] = true;
+  state.windows[1].lineups.ressaca[2] = ['ressaca-A-3', 'ressaca-B-3'];
+  lineup = matchLineupState(state, match);
+  assert.equal(lineup.teams.cachaca.canEdit, true);
+  assert.equal(lineup.teams.ressaca.names.length, 2);
+  assert.equal(lineup.teams.ressaca.canEdit, false);
+  metadata.submitted.cachaca[0] = true;
+  metadata.revealed_courts[0] = true;
+  match.status = 'scheduled';
+  match.players = { ressaca: ['ressaca-A-3', 'ressaca-B-3'], cachaca: ['cachaca-A-3', 'cachaca-B-3'] };
+  lineup = matchLineupState(state, match);
+  assert.equal(lineup.revealed, true);
+  assert.equal(lineup.eligible, true);
+  assert.equal(lineup.canReveal, false, 'An automatically published match needs no reveal step');
+  for (const team of ['ressaca', 'cachaca']) { assert.equal(lineup.teams[team].canEdit, false); assert.equal(lineup.teams[team].names.length, 2); }
+  assert.equal(matchLineupState(state, state.matches[9]).eligible, false, 'Other court does not advance');
+});
+
+test('Lager Cup public projection keeps only the published winner announcement, never sealed choices', () => {
+  const state = captainFixture(2, 2);
+  const metadata = state.windows[1].rounds[1];
+  metadata.submitted.ressaca[0] = true;
+  metadata.submitted.cachaca[0] = true;
+  state.windows[1].lineups.ressaca[2] = ['ressaca-A-3', 'ressaca-B-3'];
+  state.windows[1].lineups.cachaca[2] = ['sealed-response-A', 'sealed-response-B'];
+  state.windows[1].lineups.ressaca[0] = ['sealed-first-A', 'sealed-first-B'];
+  state.windows[1].lineups.cachaca[4] = ['sealed-future-A', 'sealed-future-B'];
+  state.windows.push({ number: 3, lineups: { ressaca: [['sealed-decider-A', 'sealed-decider-B']] } });
+  const projected = publicSnapshot(state);
+  assert.equal(projected.windows[1].lineups, undefined);
+  assert.doesNotMatch(JSON.stringify(projected), /sealed-/);
+  assert.deepEqual(roundPairs(projected, 'ressaca', 2, 2)[0], ['ressaca-A-3', 'ressaca-B-3']);
+  assert.deepEqual(roundPairs(projected, 'cachaca', 2, 2)[0], [null, null]);
+  assert.equal(matchLineupState(projected, projected.matches[8]).teams.ressaca.names.length, 2);
+  assert.deepEqual(publicSnapshot(projected), projected, 'Repeated public reads preserve only the same safe announcement');
+  metadata.revealed_courts[0] = true;
+  assert.equal(publicSnapshot(state).windows[1].announced_pairs, undefined, 'Published matches use their historical match names instead');
 });

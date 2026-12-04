@@ -105,3 +105,23 @@ A migration local anterior `20261204130602_lagercup_shared_lineups_and_draws.sql
 `pnpm run verify` aprovado, com 26 testes do modelo/interface e 151 de Edge Functions. A simulação independente em PGlite descartável concluiu os 12 jogos e o desempate, avançando a quadra 1 até a terceira rodada enquanto a quadra 2 ainda disputava a primeira, nas duas janelas. Conferiu placar parcial sem liberação, anúncio e resposta, revelação individual, correções dependentes, reserva de atletas, concorrência e preservação do estado anterior ao atualizar.
 
 O Chromium percorreu os mesmos botões da página com banco sintético, incluindo a abertura inicial às cegas e a liberação por quadra; a tela de 390px não apresentou transbordamento. Regressões independentes cobriram sorteio que repete atleta de um jogo numericamente posterior já encerrado e a ocultação do histórico completo de candidatos enquanto houver reservas fechadas em outra quadra. Os testes usam o trigger real de provisionamento de acesso protegido; nenhuma partida ou escalação de produção foi usada para testar escrita.
+
+## Escalação e placar no mesmo jogo — 04/12/2026
+
+Cada partida apresenta os atalhos de escalação no lugar das duplas ainda não definidas e o botão **Editar jogo**. Esse painel reúne a escolha da equipe, os seletores de atletas, o início da partida e o placar. A confirmação da dupla retorna ao mesmo jogo. Nas rodadas 2 e 3, a vencedora anuncia primeiro e a adversária responde; o segundo envio publica o confronto automaticamente, em uma única revisão auditada. A abertura de cada janela continua com as duas duplas às cegas e a revelação conjunta. Os cards de escalação que duplicavam as partidas foram removidos.
+
+O build identifica por conteúdo os endereços do JavaScript, do CSS e do modelo importado da Lager Cup. Uma página recém-carregada usa a mesma versão de interface e validação, mesmo se houver recursos antigos no cache. A mudança fica restrita a esses recursos; o build continua publicando somente o manifesto permitido.
+
+### Base e operações autorizadas
+
+Base Git `1fb6cb00eae3ef7dab4cffbff02b95ae9e7b695a`, entrega `2026-12-04.0403`. Alvo Supabase `lkqtgptebkgfwguykxhv`, edição `lagercup-2026`. O preflight encontrou revisão 12, 24 atletas, um jogo de teste encerrado, um escalado e dez aguardando escalação. Os 31 corpos de funções Lager Cup coincidem com a base integrada. A migration anterior local `20261204135206_lagercup_per_court_progression.sql` está registrada remotamente como `20261204140359_lagercup_per_court_progression`.
+
+Aplicar somente `20261204141110_lagercup_match_editor_and_test_reset.sql` após revisão e CI. Ela altera a função de ação e não modifica os eventos existentes. O reinício dos testes foi solicitado explicitamente pela organização: após a implantação, executar uma única chamada auditada `reset_test_matches` com motivo, confirmação exata e revisão atual. A operação limpa escalações, jogos, resultados e retiradas de teste; preserva equipes, atletas, categorias, logos, configuração do evento e todo o histórico de auditoria. Nenhum botão público de reset é acrescentado.
+
+### Validação do editor e reinício
+
+`pnpm run verify` aprovado, incluindo 151 testes de Edge Functions; os 29 testes finais do modelo/interface passaram, com cobertura da projeção pública que preserva apenas o anúncio permitido da vencedora. O contrato SQL com o trigger real e a simulação independente de 13 jogos validaram a publicação automática, primeira rodada cega, ordem por vencedor, atletas indisponíveis e continuidade por quadra.
+
+O teste de reset confirmou exigência de permissão, motivo, confirmação e revisão atual, além da preservação dos cadastros, da senha de organização e da auditoria. Uma disputa simultânea entre reset e atualização de placar com a mesma revisão permitiu somente uma operação. A migration isolada não alterou nenhum evento, revisão ou registro de auditoria.
+
+O Chromium com banco sintético percorreu login retornando ao mesmo jogo, ambas as equipes no painel, revelação inicial, publicação automática posterior, início e salvamento do placar sem sair do editor. Desktop, celular e TV passaram; TV sem controles administrativos. O build foi conferido para que HTML, JavaScript e modelo importado apontem para os hashes exatos dos arquivos publicados.

@@ -36,7 +36,22 @@ export function courtMatch(snapshot, court) {
 }
 
 export function publicSnapshot(snapshot) {
-  const projected = { ...snapshot, windows: (snapshot.windows || []).map(({ lineups, ...windowState }) => windowState) };
+  const projected = { ...snapshot, windows: (snapshot.windows || []).map(({ lineups, announced_pairs, ...windowState }) => {
+    const source = lineups || announced_pairs;
+    const announcements = Object.fromEntries(TEAM_IDS.map((team) => [team, Array.from({ length: 6 }, () => [null, null])]));
+    let hasAnnouncement = false;
+    for (const round of windowState.rounds || []) {
+      if (![2, 3].includes(round.number) || ![1, 2].includes(windowState.number)) continue;
+      for (const court of [0, 1]) {
+        const team = round.first_teams?.[court], index = (round.number - 1) * 2 + court;
+        const pair = source?.[team]?.[index];
+        if (!TEAM_IDS.includes(team) || round.submitted?.[team]?.[court] !== true || round.revealed_courts?.[court] === true || !Array.isArray(pair) || pair.length !== 2 || pair.some((id) => !id)) continue;
+        announcements[team][index] = [...pair];
+        hasAnnouncement = true;
+      }
+    }
+    return hasAnnouncement ? { ...windowState, announced_pairs: announcements } : windowState;
+  }) };
   delete projected.audit;
   delete projected.draw_history;
   delete projected.captain_team_id;
@@ -106,7 +121,8 @@ export function roundState(snapshot, round, windowNumber = 2) {
 }
 
 export function roundPairs(snapshot, teamId, round, windowNumber = 2) {
-  const pairs = snapshot.windows?.find((item) => item.number === Number(windowNumber))?.lineups?.[teamId] || [];
+  const windowState = snapshot.windows?.find((item) => item.number === Number(windowNumber));
+  const pairs = (windowState?.lineups || windowState?.announced_pairs)?.[teamId] || [];
   const start = (Number(round) - 1) * 2;
   return [pairs[start] || [null, null], pairs[start + 1] || [null, null]];
 }
@@ -143,6 +159,25 @@ export function courtLineupState(snapshot, teamId, windowNumber, round, court) {
   const firstTeam = progress.firstTeams[index];
   const waiting = Number(round) > 1 && ( !TEAM_IDS.includes(firstTeam) || firstTeam !== teamId && progress.submitted[firstTeam]?.[index] !== true );
   return { submitted, firstTeam, waiting, canEdit: own && [0, 1].includes(index) && progress.eligibleCourts[index] && !progress.revealedCourts[index] && !submitted && !waiting };
+}
+
+export function matchLineupState(snapshot, match) {
+  const win = Number(match?.window), court = Number(match?.court);
+  const round = win === 3 ? 1 : Math.ceil((Number(match?.number) - (win - 1) * 6) / 2);
+  const progress = win === 3 ? null : roundState(snapshot, round, win);
+  const windowState = snapshot.windows?.find((item) => item.number === win);
+  const revealed = win === 3 ? Boolean(windowState?.revealed) : progress.revealedCourts[court - 1] === true;
+  const eligible = win === 3 ? Boolean(snapshot.summary?.decider_required) : progress.eligibleCourts[court - 1] === true;
+  const first = progress?.firstTeams[court - 1];
+  const teams = Object.fromEntries(TEAM_IDS.map((team) => {
+    const sent = win === 3 ? windowState?.submitted?.[team] === true : progress.submitted[team]?.[court - 1] === true;
+    const waiting = round > 1 && (!TEAM_IDS.includes(first) || first !== team && !progress.submitted[first]?.[court - 1]);
+    const visible = matchNames(snapshot, match, team);
+    const announced = !revealed && round > 1 && first === team && sent ? roundPairs(snapshot, team, round, win)[court - 1].filter(Boolean).map((id) => snapshot.players.find((player) => player.id === id)?.name || 'Atleta') : [];
+    return [team, { sent, waiting, canEdit: eligible && !revealed && !sent && !waiting, names: visible.length ? visible : announced }];
+  }));
+  const canReveal = win === 3 ? !revealed && eligible && TEAM_IDS.every((team) => teams[team].sent) : round === 1 ? progress.canReveal : progress.canRevealCourts[court - 1];
+  return { window: win, round, court, blind: round === 1, eligible, revealed, first, teams, canReveal };
 }
 
 export function validateRoundLineup(snapshot, teamId, round, pairs, complete = false, windowNumber = 2, court = null) {
