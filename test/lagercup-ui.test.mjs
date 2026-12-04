@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { escapeHtml, safeImageUrl, safeColor, scoreWinner, validateLineup, validateRoundLineup, roundState, roundPairs, roundUsedPlayers, roundCategories, courtLineupState, canPreserveLineupDraft, eventDates, matchNames, courtMatch, publicSnapshot, playerProgress, toLocalInput, fromLocalInput } from '../lagercup/model.js';
+import { escapeHtml, safeImageUrl, safeColor, scoreWinner, validateLineup, validateRoundLineup, roundState, roundPairs, roundUsedPlayers, availableLineupPlayers, playerWithdrawn, roundCategories, courtLineupState, canPreserveLineupDraft, eventDates, matchNames, courtMatch, publicSnapshot, playerProgress, toLocalInput, fromLocalInput } from '../lagercup/model.js';
 
 const players = ['ressaca', 'cachaca'].flatMap((team_id) => ['A', 'B'].flatMap((category) => Array.from({ length: 6 }, (_, n) => ({ id: `${team_id}-${category}-${n + 1}`, name: `Atleta ${team_id} ${category}${n + 1}`, team_id, category }))));
 const snapshot = { players, matches: [], decider: { enabled: false } };
@@ -61,10 +61,11 @@ test('Lager Cup preserves historical display names and gives live court priority
 });
 
 test('Lager Cup public memory discards private lineup drafts on leaving organization', () => {
-  const privateState = { ...snapshot, revision: 4, audit: [{ actor: 'private-user-id', reason: 'Motivo privado' }], windows: [{ number: 1, revealed: false, lineups: { ressaca: [['secret-player', null]] } }] };
+  const privateState = { ...snapshot, revision: 4, audit: [{ actor: 'private-user-id', reason: 'Motivo privado' }], draw_history: [{ actor: 'private-user-id', reason: 'Motivo privado', candidates: ['private-candidate'] }], windows: [{ number: 1, revealed: false, lineups: { ressaca: [['secret-player', null]] } }] };
   const publicState = publicSnapshot(privateState);
   assert.equal('lineups' in publicState.windows[0], false);
   assert.equal('audit' in publicState, false);
+  assert.equal('draw_history' in publicState, false);
   assert.deepEqual(publicState.windows[0], { number: 1, revealed: false });
   assert.equal(publicState.revision, 4);
   assert.ok(privateState.windows[0].lineups, 'Sanear a resposta pública não deve mutar um rascunho privado aberto');
@@ -226,4 +227,66 @@ test('Lager Cup per-court refresh respects fresh other-court choices and player 
   assert.equal(canPreserveLineupDraft(previous, fresh, params, pairs), true, 'Fresh selections in untouched court are retained');
   fresh.windows[1].lineups.ressaca[3] = ['ressaca-A-1', 'ressaca-B-1'];
   assert.equal(canPreserveLineupDraft(previous, fresh, params, pairs), false, 'Same athletes now committed elsewhere');
+});
+
+
+test('Lager Cup shared sealed session can submit either team without reopening sent choices', () => {
+  const state = captainFixture();
+  state.lineup_mode = 'shared_sealed';
+  state.captain_team_id = null;
+  assert.equal(courtLineupState(state, 'ressaca', 1, 1, 1).canEdit, true);
+  assert.equal(courtLineupState(state, 'cachaca', 1, 1, 1).canEdit, true);
+  state.windows[0].rounds[0].submitted.ressaca = [true, true];
+  assert.equal(courtLineupState(state, 'ressaca', 1, 1, 1).canEdit, false);
+  assert.equal(courtLineupState(state, 'cachaca', 1, 1, 1).canEdit, true);
+  assert.equal(roundState(state, 1, 1).canReveal, false);
+});
+
+test('Lager Cup picker hides used, replaced, unavailable, currently playing and announced athletes', () => {
+  const state = captainFixture(1, 2);
+  state.players = structuredClone(players);
+  state.matches[0].players.ressaca = ['ressaca-A-2', 'ressaca-A-3'];
+  state.matches[0].participated_players = { ressaca: ['ressaca-A-1', 'ressaca-A-2', 'ressaca-A-3'], cachaca: [] };
+  state.players.find((player) => player.id === 'ressaca-A-4').unavailable = true;
+  assert.deepEqual(availableLineupPlayers(state, 'ressaca', 'A', 1, 2).map((p) => p.id), ['ressaca-A-5', 'ressaca-A-6']);
+  state.windows[0].lineups.ressaca[2] = ['ressaca-A-5', null];
+  assert.deepEqual(availableLineupPlayers(state, 'ressaca', 'A', 1, 2).map((p) => p.id), ['ressaca-A-6']);
+  state.matches[1].status = 'live';
+  state.matches[1].players.ressaca = ['ressaca-A-6'];
+  assert.equal(availableLineupPlayers(state, 'ressaca', 'A', 1, 2).length, 0);
+  assert.equal(playerWithdrawn(state, state.players.find((player) => player.id === 'ressaca-A-4')), true);
+});
+
+test('Lager Cup normal next-window choices may reuse prior-window athletes but not withdrawn athletes', () => {
+  const state = captainFixture(2);
+  state.players = structuredClone(players);
+  state.matches[0].players.ressaca = ['ressaca-A-1', 'ressaca-A-2'];
+  state.players.find((player) => player.id === 'ressaca-A-2').unavailable = true;
+  const candidates = availableLineupPlayers(state, 'ressaca', 'A', 2, 1).map((p) => p.id);
+  assert.ok(candidates.includes('ressaca-A-1'));
+  assert.ok(!candidates.includes('ressaca-A-2'));
+});
+
+test('Lager Cup draw slot is offered only for server-confirmed category shortage', () => {
+  const state = captainFixture();
+  const drawPair = [['__draw__', 'ressaca-A-2'], ['ressaca-B-1', 'ressaca-B-2']];
+  assert.match(validateRoundLineup(state, 'ressaca', 1, drawPair, true, 1), /sorteio/);
+  state.windows[0].lineup_shortage = { ressaca: { A: 1, B: 0 }, cachaca: { A: 0, B: 0 } };
+  assert.equal(validateRoundLineup(state, 'ressaca', 1, drawPair, true, 1), '');
+  assert.match(validateRoundLineup(state, 'ressaca', 1, [['__draw__', '__draw__'], drawPair[1]], true, 1), /sorteio/);
+  assert.match(validateRoundLineup(state, 'ressaca', 1, [drawPair[0], ['__draw__', 'ressaca-B-2']], true, 1), /sorteio/);
+  assert.match(validateRoundLineup(state, 'cachaca', 1, [['__draw__', 'cachaca-A-2'], ['cachaca-B-1', 'cachaca-B-2']], true, 1), /sorteio/);
+});
+
+test('Lager Cup shared local selection survives unrelated revision but not submission', () => {
+  const state = captainFixture();
+  state.lineup_mode = 'shared_sealed';
+  state.captain_team_id = null;
+  const next = structuredClone(state);
+  next.windows[0].rounds[0].submitted.cachaca = [true, true];
+  const params = { window: 1, round: 1, team: 'ressaca' };
+  const pairs = [['ressaca-A-1', 'ressaca-A-2'], ['ressaca-B-1', 'ressaca-B-2']];
+  assert.equal(canPreserveLineupDraft(state, next, params, pairs), true);
+  next.windows[0].rounds[0].submitted.ressaca = [true, true];
+  assert.equal(canPreserveLineupDraft(state, next, params, pairs), false);
 });
