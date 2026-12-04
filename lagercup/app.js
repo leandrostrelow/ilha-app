@@ -180,7 +180,7 @@ function render(previous = null) {
   renderScore(previous);
   $('courtGrid').innerHTML = [1, 2].map((court) => renderCourt(court)).join('');
   renderTicker();
-  if (tvMode) renderTvRosters();
+  if (tvMode) { renderTvRosters(); renderTvHistory(); }
   if (!tvMode) { renderGames(); renderRosters(); renderRules(); }
 }
 
@@ -268,6 +268,21 @@ function renderTvRosters() {
       return `<li class="${progress.status}"><span class="tv-roster-name">${esc(player.name)}</span><span class="tv-roster-status" title="${esc(progress.label)}" aria-label="${esc(progress.label)}">${progress.status === 'live' ? 'Em quadra' : progress.status === 'withdrawn' ? 'Retirado' : progress.completed > 2 ? `${progress.completed} jogos` : `${progress.completed}/2`}</span></li>`;
     }).join('')}</ul></div>`).join('')}</div>`;
   });
+}
+
+function renderTvHistory() {
+  const snapshot = state.snapshot;
+  const matches = snapshot.decider?.enabled ? [...orderedMatches(snapshot), snapshot.decider] : orderedMatches(snapshot);
+  const finished = matches.filter((match) => match.status === 'finished').sort((a, b) => (Date.parse(b.finished_at || '') || 0) - (Date.parse(a.finished_at || '') || 0) || b.number - a.number);
+  const row = (match) => {
+    const decider = match.window === 3;
+    const names = (team) => `<div class="tv-history-pair ${team}${match.winner === team ? ' won' : ''}">${matchNames(snapshot, match, team).map((name) => `<span>${esc(name)}</span>`).join('')}</div>`;
+    return `<article class="tv-history-row" data-match="${match.id}"><div class="tv-history-meta"><span>${decider ? 'Desempate · Super TB' : `J${String(match.number).padStart(2, '0')} · ${match.window}ª janela · ${esc(match.category)}`}</span><span>${match.tiebreak ? `TB ${Number(match.tiebreak.ressaca)}–${Number(match.tiebreak.cachaca)} · ` : ''}${decider ? 'Troféu' : `+${Number(match.points)} ${match.points === 1 ? 'ponto' : 'pontos'}`}</span></div><div class="tv-history-result">${names('ressaca')}<div class="tv-history-score" aria-label="${esc(teamById(snapshot, 'ressaca').name)} ${Number(match.score.ressaca)}, ${esc(teamById(snapshot, 'cachaca').name)} ${Number(match.score.cachaca)}. Vitória de ${esc(teamById(snapshot, match.winner).name)}"><strong class="${match.winner === 'ressaca' ? 'won' : ''}">${Number(match.score.ressaca)}</strong><span>–</span><strong class="${match.winner === 'cachaca' ? 'won' : ''}">${Number(match.score.cachaca)}</strong></div>${names('cachaca')}</div></article>`;
+  };
+  $('tvHistory').innerHTML = `<div class="tv-history-heading"><h2>Histórico de placares</h2><span>${finished.length} ${finished.length === 1 ? 'jogo encerrado' : 'jogos encerrados'}</span></div><div class="tv-history-grid">${[1, 2].map((court) => {
+    const results = finished.filter((match) => match.court === court);
+    return `<section class="tv-history-court" data-court="${court}" aria-label="Resultados da quadra ${court}"><div class="tv-history-labels"><span>${esc(teamById(snapshot, 'ressaca').name)}</span><h3>Quadra ${court}</h3><span>${esc(teamById(snapshot, 'cachaca').name)}</span></div><div class="tv-history-list">${results.length ? results.map(row).join('') : '<p class="tv-history-empty">Nenhum jogo encerrado nesta quadra.</p>'}</div></section>`;
+  }).join('')}</div>`;
 }
 
 function renderRosters() {
