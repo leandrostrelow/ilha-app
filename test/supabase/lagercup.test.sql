@@ -24,9 +24,10 @@ begin
       values(uid,email,'{"provider":"email","providers":["email"]}','{"full_name":"QA Lager Cup"}');
     insert into public.profiles(id,email,full_name,role,permissions,active)
       values(uid,email,'QA Lager Cup',case when uid=outsider then 'bar' else 'admin' end,'[]',true)
-      on conflict(id) do update set role=excluded.role,permissions=excluded.permissions,active=true;
+      on conflict(id) do update set email=excluded.email,full_name=excluded.full_name,role=excluded.role,permissions=excluded.permissions,active=excluded.active;
     insert into public.protected_access_accounts(email,full_name,role,permissions,active)
-      values(email,'QA Lager Cup',case when uid=outsider then 'bar' else 'admin' end,'[]',true);
+      values(email,'QA Lager Cup',case when uid=outsider then 'bar' else 'admin' end,'[]',true)
+      on conflict on constraint protected_access_accounts_pkey do update set full_name=excluded.full_name,role=excluded.role,permissions=excluded.permissions,active=excluded.active;
   end loop;
   insert into private.lagercup_events(slug,state) values(slug,jsonb_set(private.lagercup_recalculate(private.lagercup_seed_state()),'{event,slug}',to_jsonb(slug)));
   insert into private.lagercup_captains values(slug,r_user,'ressaca'),(slug,c_user,'cachaca');
@@ -240,8 +241,10 @@ begin
   email:='qa-lager-draw-'||staff||'@tests.invalid';
   insert into auth.users(id,email,raw_app_meta_data,raw_user_meta_data) values(staff,email,'{}','{}');
   insert into public.profiles(id,email,full_name,role,permissions,active) values(staff,email,'QA Shared Organizer','admin','[]',true)
-    on conflict(id) do update set role='admin',active=true;
-  insert into public.protected_access_accounts(email,full_name,role,permissions,active) values(email,'QA Shared Organizer','admin','[]',true);
+    on conflict(id) do update set email=excluded.email,full_name=excluded.full_name,role=excluded.role,permissions=excluded.permissions,active=excluded.active;
+  -- The real profile trigger can already provision the protected row when this fixture runs after an admin session.
+  insert into public.protected_access_accounts(email,full_name,role,permissions,active) values(email,'QA Shared Organizer','admin','[]',true)
+    on conflict on constraint protected_access_accounts_pkey do update set full_name=excluded.full_name,role=excluded.role,permissions=excluded.permissions,active=excluded.active;
   s:=private.lagercup_seed_state();
   -- A stale draft from the old workflow is preserved, but cannot reserve an unconfirmed player or leak.
   s:=jsonb_set(s,'{windows,0,lineups,ressaca,4}','["r-a-1",null]');
