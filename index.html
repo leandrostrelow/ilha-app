@@ -4869,8 +4869,8 @@
         <img src="../logo.png" alt="Ilha Tênis Colatina" />
         <div class="auth-pending-icon" aria-hidden="true">✓</div>
         <h1 id="pendingAccessTitle">Login realizado</h1>
-        <p>Seu cadastro está aguardando a liberação da equipe do clube.</p>
-        <p class="auth-pending-tip">Sua sessão já está salva. Quando voltar ao Ilha Play, você entrará automaticamente e o acesso será aberto assim que a equipe liberar.</p>
+        <p id="pendingAccessDescription" role="status">Seu cadastro está aguardando a liberação da equipe do clube.</p>
+        <p class="auth-pending-tip" id="pendingAccessTip">Sua sessão já está salva. Quando voltar ao Ilha Play, você entrará automaticamente e o acesso será aberto assim que a equipe liberar.</p>
         <p id="pendingAccessIdentity"></p>
         <div class="pending-access-actions">
           <button class="primary-btn" type="button" id="pendingAccessRefreshBtn">Verificar liberação</button>
@@ -5418,6 +5418,7 @@
     let sessionRestoreRetryTimer = 0;
     let sessionRestoreAttempt = 0;
     let pendingAccessRefreshTimer = 0;
+    let pendingAccessRefreshPromise = null;
     let clientDataLoadError = null;
     let paymentInvoicesLoadError = null;
     let clientDataWarningAt = 0;
@@ -7504,6 +7505,9 @@
       clearTimeout(pendingAccessRefreshTimer);
       sessionRefreshPromise = null;
       sessionRefreshTimer = 0; sessionRestoreRetryTimer = 0; pendingAccessRefreshTimer = 0;
+      pendingAccessRefreshPromise = null;
+      const pendingButton = $('pendingAccessRefreshBtn');
+      if (pendingButton) { pendingButton.disabled = false; pendingButton.textContent = 'Verificar liberação'; }
       stopClientRealtime();
       clearTimeout(courtRealtimeRefreshTimer);
       clearTimeout(clientNotificationRefreshTimer);
@@ -8510,6 +8514,25 @@
       }, 30000);
     }
 
+    function renderPendingAccessStatus(error) {
+      const status = String(client && client.status || '').toUpperCase();
+      const pending = status === 'PENDENTE';
+      $('pendingAccessTitle').textContent = error ? 'Não foi possível verificar o acesso' : pending ? 'Login realizado' : 'Acesso indisponível';
+      $('pendingAccessDescription').textContent = error
+        ? (error.message || 'Não foi possível conectar ao servidor. Tente novamente.')
+        : pending ? 'Seu cadastro está aguardando a liberação da equipe do clube.'
+        : 'Seu cadastro não está ativo. Fale com a equipe do clube para conferir a situação.';
+      $('pendingAccessTip').textContent = error
+        ? 'Isso não significa que seu cadastro esteja pendente. Confira a conexão e toque em Verificar liberação. Também tentaremos novamente automaticamente.'
+        : pending ? 'Sua sessão já está salva. Quando voltar ao Ilha Play, você entrará automaticamente e o acesso será aberto assim que a equipe liberar.'
+        : 'Você pode verificar novamente após conversar com a equipe.';
+    }
+
+    function resumePendingAccessCheck() {
+      if (!session || !document.body.classList.contains('client-pending-access')) return;
+      checkPendingApproval(false).catch(function () {});
+    }
+
     function unlockPendingAccess() {
       clearTimeout(sessionRestoreRetryTimer);
       sessionRestoreRetryTimer = 0;
@@ -8523,25 +8546,45 @@
       $('pendingAccessScreen').hidden = false;
       const identity = client && (client.full_name || client.email) || currentUser().email || '';
       $('pendingAccessIdentity').innerHTML = identity ? 'Conta conectada: <strong>' + escapeHtml(identity) + '</strong>' : '';
+      renderPendingAccessStatus();
       schedulePendingAccessRefresh();
       renderClientPushState({ prompt: true }).catch(function () {});
     }
 
     async function checkPendingApproval(showFeedback) {
       if (!session || !document.body.classList.contains('client-pending-access')) return false;
+      if (pendingAccessRefreshPromise) return pendingAccessRefreshPromise;
+      const scope = clientSessionScope();
+      clearTimeout(pendingAccessRefreshTimer);
       const button = $('pendingAccessRefreshBtn');
-      if (button) button.disabled = true;
-      try {
-        const opened = await finishAuthenticatedAccess();
-        if (!opened && showFeedback) toast('Seu cadastro ainda aguarda a liberação da equipe do clube.');
-        return opened;
-      } catch (error) {
-        if (showFeedback) toast(error.message || 'Não foi possível verificar a liberação agora.');
-        schedulePendingAccessRefresh();
-        return false;
-      } finally {
-        if (button) button.disabled = false;
-      }
+      if (button) { button.disabled = true; button.textContent = 'Verificando...'; }
+      const operation = Promise.resolve().then(async function () {
+        try {
+          const opened = await finishAuthenticatedAccess();
+          assertClientScope(scope);
+          if (!opened && showFeedback && document.body.classList.contains('client-pending-access')) {
+            toast($('pendingAccessDescription').textContent);
+          }
+          return opened;
+        } catch (error) {
+          if (!clientScopeIsCurrent(scope) || error && error.code === 'CLIENT_SESSION_CHANGED') return false;
+          if (isDefinitiveSessionError(error)) {
+            clearSession();
+            showAuthTab('login');
+            lock('Sua sessão expirou. Entre novamente para consultar a liberação do cadastro.');
+            return false;
+          }
+          // A failed check is not evidence that the club has not approved the account.
+          renderPendingAccessStatus(error);
+          schedulePendingAccessRefresh();
+          return false;
+        } finally {
+          if (pendingAccessRefreshPromise === operation) pendingAccessRefreshPromise = null;
+          if (button && clientScopeIsCurrent(scope)) { button.disabled = false; button.textContent = 'Verificar liberação'; }
+        }
+      });
+      pendingAccessRefreshPromise = operation;
+      return operation;
     }
 
     function unlock() {
@@ -10462,6 +10505,7 @@
         if (event.persisted) {
           clientPushAppBackgrounded = true;
           handleClientPushAppVisibility();
+          resumePendingAccessCheck();
         }
       });
       document.addEventListener('visibilitychange', function () {
@@ -10477,6 +10521,7 @@
       });
       window.addEventListener('online', function () {
         if (session && document.body.classList.contains('client-checking')) restore();
+        else resumePendingAccessCheck();
       });
       window.addEventListener('storage', function (event) {
         if (clientPreviewMode) return;
