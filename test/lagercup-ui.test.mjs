@@ -89,26 +89,38 @@ test('Lager Cup escapes names and rejects executable/image URLs or malformed col
 });
 
 
-test('Lager Cup unlocks each mixed round only after every previous game is finished', () => {
-  const state = { ...snapshot, windows: [{ number: 2, revealed_rounds: [], rounds: [1, 2, 3].map((number) => ({ number, eligible: true, revealed: false })) }], matches: Array.from({ length: 12 }, (_, index) => ({ id: index + 1, number: index + 1, sequence: Math.floor(index / 2) + 1, court: index % 2 + 1, window: index < 6 ? 1 : 2, status: index < 6 ? 'finished' : 'awaiting_lineup', players: { ressaca: [], cachaca: [] } })) };
-  assert.equal(roundState(state, 1).canEdit, true);
-  assert.equal(roundState(state, 2).canEdit, false);
-  state.windows[0].revealed_rounds = [1];
-  state.windows[0].rounds[0].revealed = true;
-  assert.equal(roundState(state, 1).canEdit, false, 'Revelação fecha a edição estratégica');
-  state.matches[6].status = 'finished';
-  assert.equal(roundState(state, 2).canEdit, false, 'Um jogo encerrado não libera a rodada seguinte');
-  state.matches[7].status = 'finished';
-  assert.equal(roundState(state, 2).canEdit, true);
-  state.matches[8].status = 'finished';
-  state.matches[9].status = 'finished';
-  assert.equal(roundState(state, 3).canEdit, true);
-  state.matches[0].status = 'scheduled';
-  assert.equal(roundState(state, 3).canEdit, false, 'Reabertura da janela 1 também bloqueia a progressão');
-  state.matches[0].status = 'finished';
-  state.matches[6].status = 'scheduled';
-  assert.equal(roundState(state, 3).canEdit, false, 'Reabertura de rodada anterior bloqueia a progressão');
-  assert.equal(roundState(state, 4).canEdit, false);
+test('Lager Cup advances only the court with a confirmed result, including ahead-of-peer rounds', () => {
+  for (const win of [1, 2]) {
+    const state = captainFixture(win);
+    state.lineup_mode = 'shared_sealed';
+    const offset = (win - 1) * 6;
+    const metadata = state.windows[win - 1].rounds;
+    assert.equal(roundState(state, 1, win).canEdit, true);
+    assert.deepEqual(roundState(state, 2, win).eligibleCourts, [false, false]);
+    state.matches[offset].status = 'live';
+    state.matches[offset].score = { ressaca: 8, cachaca: 0 };
+    assert.deepEqual(roundState(state, 2, win).eligibleCourts, [false, false], 'Saving a final-looking score does not confirm a result');
+    state.matches[offset + 1].status = 'live';
+    state.matches[offset].status = 'finished';
+    metadata[1].eligible_courts = [true, false];
+    assert.deepEqual(roundState(state, 2, win).eligibleCourts, [true, false]);
+    assert.equal(courtLineupState(state, 'ressaca', win, 2, 1).canEdit, true);
+    assert.equal(courtLineupState(state, 'cachaca', win, 2, 2).canEdit, false, 'Other court remains sealed');
+    state.matches[offset + 2].status = 'finished';
+    metadata[2].eligible_courts = [true, false];
+    assert.deepEqual(roundState(state, 3, win).eligibleCourts, [true, false], 'Court 1 can reach round 3 while court 2 is still in round 1');
+    state.matches[offset].status = 'live';
+    assert.deepEqual(roundState(state, 3, win).eligibleCourts, [false, false], 'Reopened prior result blocks its court');
+    assert.equal(roundState(state, 4, win).canEdit, false);
+  }
+});
+
+test('Lager Cup mixed window waits for all six first-window results, regardless of court lead', () => {
+  const state = captainFixture(2, 3);
+  state.matches[1].status = 'live';
+  for (const round of [1, 2, 3]) assert.deepEqual(roundState(state, round, 2).eligibleCourts, [false, false]);
+  state.matches[1].status = 'finished';
+  assert.deepEqual(roundState(state, 3, 2).eligibleCourts, [true, true]);
 });
 
 test('Lager Cup mixed rounds validate two pairs and exclude athletes already used in this window', () => {
@@ -140,7 +152,7 @@ test('Lager Cup displays one event day without repeating the date', () => {
 });
 
 function captainFixture(windowNumber = 1, round = 1) {
-  return { ...snapshot, captain_team_id: 'ressaca', windows: [1, 2].map((number) => ({ number, lineups: { ressaca: Array.from({ length: 6 }, () => [null, null]), cachaca: Array.from({ length: 6 }, () => [null, null]) }, rounds: [1, 2, 3].map((n) => ({ number: n, blind: n === 1, eligible: true, revealed: false, can_reveal: false, submitted: { ressaca: [false, false], cachaca: [false, false] }, first_teams: n === 1 ? [null, null] : ['ressaca', 'cachaca'] })) })), matches: Array.from({ length: 12 }, (_, i) => ({ id: i + 1, number: i + 1, window: i < 6 ? 1 : 2, court: i % 2 + 1, sequence: Math.floor(i / 2) + 1, status: i < (windowNumber - 1) * 6 + (round - 1) * 2 ? 'finished' : 'awaiting_lineup', players: { ressaca: [], cachaca: [] } })) };
+  return { ...snapshot, captain_team_id: 'ressaca', windows: [1, 2].map((number) => ({ number, lineups: { ressaca: Array.from({ length: 6 }, () => [null, null]), cachaca: Array.from({ length: 6 }, () => [null, null]) }, rounds: [1, 2, 3].map((n) => ({ number: n, blind: n === 1, eligible: true, revealed: false, can_reveal: false, eligible_courts: [true, true], revealed_courts: [false, false], can_reveal_courts: [false, false], submitted: { ressaca: [false, false], cachaca: [false, false] }, first_teams: n === 1 ? [null, null] : ['ressaca', 'cachaca'] })) })), matches: Array.from({ length: 12 }, (_, i) => ({ id: i + 1, number: i + 1, window: i < 6 ? 1 : 2, court: i % 2 + 1, sequence: Math.floor(i / 2) + 1, status: i < (windowNumber - 1) * 6 + (round - 1) * 2 ? 'finished' : 'awaiting_lineup', players: { ressaca: [], cachaca: [] } })) };
 }
 
 test('Lager Cup both windows require server readiness and complete submissions to reveal', () => {
@@ -151,10 +163,12 @@ test('Lager Cup both windows require server readiness and complete submissions t
     assert.equal(roundState(state, 1, windowNumber).canReveal, false);
     round.submitted.ressaca = [true, true];
     round.can_reveal = true;
+    round.can_reveal_courts = [true, true];
     assert.equal(roundState(state, 1, windowNumber).canReveal, false, 'One submission cannot expose the other team');
     round.submitted.cachaca = [true, true];
     assert.equal(roundState(state, 1, windowNumber).canReveal, true);
     round.revealed = true;
+    round.revealed_courts = [true, true];
     assert.equal(roundState(state, 1, windowNumber).canReveal, false);
     delete state.windows[windowNumber - 1].rounds;
     assert.equal(roundState(state, 1, windowNumber).canEdit, false, 'Old API contracts must fail closed');
@@ -289,4 +303,60 @@ test('Lager Cup shared local selection survives unrelated revision but not submi
   assert.equal(canPreserveLineupDraft(state, next, params, pairs), true);
   next.windows[0].rounds[0].submitted.ressaca = [true, true];
   assert.equal(canPreserveLineupDraft(state, next, params, pairs), false);
+});
+
+test('Lager Cup later reveals depend only on both submissions for the selected court', () => {
+  for (const win of [1, 2]) {
+    const state = captainFixture(win, 2);
+    const progress = state.windows[win - 1].rounds[1];
+    state.lineup_mode = 'shared_sealed';
+    state.matches[(win - 1) * 6 + 1].status = 'live';
+    progress.eligible = false;
+    progress.eligible_courts = [true, false];
+    progress.can_reveal_courts = [true, false];
+    progress.submitted.ressaca[0] = true;
+    assert.deepEqual(roundState(state, 2, win).canRevealCourts, [false, false]);
+    progress.submitted.cachaca[0] = true;
+    assert.deepEqual(roundState(state, 2, win).canRevealCourts, [true, false]);
+    assert.equal(roundState(state, 2, win).canReveal, false, 'No joint reveal for a partially ready round');
+    progress.revealed_courts = [true, false];
+    assert.deepEqual(roundState(state, 2, win).revealedCourts, [true, false]);
+    assert.equal(roundState(state, 2, win).revealed, false);
+    assert.deepEqual(roundState(state, 2, win).canRevealCourts, [false, false]);
+    assert.equal(courtLineupState(state, 'ressaca', win, 2, 1).canEdit, false);
+    progress.eligible_courts = undefined;
+    assert.deepEqual(roundState(state, 2, win).eligibleCourts, [false, false], 'Missing per-court contract fails closed');
+  }
+});
+
+test('Lager Cup slower court cannot reuse athletes already used or reserved on the leading court', () => {
+  const state = captainFixture(2, 2);
+  state.players = structuredClone(players);
+  state.matches[10].status = 'finished';
+  state.matches[10].players.ressaca = ['ressaca-A-1', 'ressaca-B-1'];
+  state.matches[10].participated_players = { ressaca: ['ressaca-A-1', 'ressaca-A-2', 'ressaca-B-1'] };
+  state.windows[1].lineups.ressaca[4] = ['ressaca-A-3', 'ressaca-B-3'];
+  state.matches[8].status = 'live';
+  state.matches[8].players.ressaca = ['ressaca-A-4', 'ressaca-B-4'];
+  state.matches[9].status = 'scheduled';
+  state.matches[9].players.ressaca = ['ressaca-A-5', 'ressaca-B-5'];
+  assert.deepEqual(availableLineupPlayers(state, 'ressaca', 'A', 2, 2).map((player) => player.id), ['ressaca-A-6']);
+  for (const id of ['ressaca-A-1', 'ressaca-A-2', 'ressaca-A-3', 'ressaca-A-4', 'ressaca-A-5']) {
+    assert.notEqual(validateRoundLineup(state, 'ressaca', 2, [[null, null], [id, 'ressaca-B-6']], true, 2, 2), '', `${id} is not an ordinary lineup candidate`);
+  }
+  assert.equal(validateRoundLineup(state, 'ressaca', 2, [[null, null], ['ressaca-A-6', 'ressaca-B-6']], true, 2, 2), '');
+});
+
+test('Lager Cup other-court progression preserves valid local choices but rejects new reservations', () => {
+  const previous = captainFixture(2, 2);
+  previous.lineup_mode = 'shared_sealed';
+  previous.windows[1].rounds[1].submitted.cachaca[1] = true;
+  const fresh = structuredClone(previous);
+  const params = { window: 2, round: 2, court: 2, team: 'ressaca' };
+  const pairs = [[null, null], ['ressaca-A-1', 'ressaca-B-1']];
+  fresh.matches[8].status = 'finished';
+  fresh.windows[1].lineups.ressaca[4] = ['ressaca-A-2', 'ressaca-B-2'];
+  assert.equal(canPreserveLineupDraft(previous, fresh, params, pairs), true);
+  fresh.windows[1].lineups.ressaca[4] = ['ressaca-A-1', 'ressaca-B-2'];
+  assert.equal(canPreserveLineupDraft(previous, fresh, params, pairs), false);
 });

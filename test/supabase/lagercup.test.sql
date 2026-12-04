@@ -11,6 +11,14 @@ exception when others then
   if sqlstate<>expected then raise exception 'Unexpected SQLSTATE for %: % (%); expected %',action,sqlstate,sqlerrm,expected; end if;
   return true;
 end $$;
+create function pg_temp.lager_reveal(s jsonb,win integer,round_no integer,slug text)
+returns jsonb language plpgsql as $$
+declare court integer;
+begin
+  if round_no=1 then return public.lagercup_admin_action('reveal_round',jsonb_build_object('window',win,'round',round_no),(s->>'revision')::bigint,slug); end if;
+  for court in 1..2 loop s:=public.lagercup_admin_action('reveal_court',jsonb_build_object('window',win,'round',round_no,'court',court),(s->>'revision')::bigint,slug); end loop;
+  return s;
+end $$;
 do $$
 #variable_conflict use_variable
 declare
@@ -127,7 +135,7 @@ begin
       perform set_config('request.jwt.claims',jsonb_build_object('sub',staff,'role','authenticated')::text,true);
       s:=public.lagercup_admin_state(slug);
       if s#>>array['windows',(win-1)::text,'rounds',(round_no-1)::text,'can_reveal']<>'true' then raise exception 'Both completed teams cannot reveal'; end if;
-      s:=public.lagercup_admin_action('reveal_round',jsonb_build_object('window',win,'round',round_no),rev,slug); rev:=(s->>'revision')::bigint;
+      s:=pg_temp.lager_reveal(s,win,round_no,slug); rev:=(s->>'revision')::bigint;
       if not pg_temp.lager_denied('save_event','{"name":"stale"}',rev-1,slug,'40001') then raise exception 'Concurrent request overwrote current state'; end if;
       pub:=public.lagercup_public_state(slug);
       if pub#>array['matches',((win-1)*6+(round_no-1)*2)::text,'players','ressaca']='[]'::jsonb
@@ -296,7 +304,7 @@ begin
           if not pg_temp.lager_denied('submit_shared_round_lineup',payload,rev,slug,'22023') then raise exception 'Draw or lineup rerolled after confirmation'; end if;
         end loop;
       end loop;
-      s:=public.lagercup_admin_action('reveal_round',jsonb_build_object('window',win,'round',r),rev,slug); rev:=(s->>'revision')::bigint;
+      s:=pg_temp.lager_reveal(s,win,r,slug); rev:=(s->>'revision')::bigint;
       for court in 1..2 loop
         mid:=(win-1)*6+(r-1)*2+court;
         s:=public.lagercup_admin_action('start_match',jsonb_build_object('match_id',mid),rev,slug); rev:=(s->>'revision')::bigint;
@@ -344,6 +352,120 @@ begin
   select count(*) into audit_count from private.lagercup_audit a where a.slug=slug;
   if audit_count<>rev-1 then raise exception 'Draw mutations not audited atomically'; end if;
   if not exists(select 1 from private.lagercup_audit a where a.slug=slug and a.action='draw_substitute' and a.reason is not null) then raise exception 'No audited injury reason'; end if;
+end $$;
+
+-- Asynchronous courts: Q1 completes all three rounds while Q2 remains in its opening game.
+do $$
+#variable_conflict use_variable
+declare uid uuid:=gen_random_uuid(); email text; slug text:='qa-lager-courts-'||gen_random_uuid();
+ s jsonb; pub jsonb; slow jsonb; raw jsonb; pairs jsonb; payload jsonb; expected jsonb; validated jsonb;
+ win integer; r integer; c integer; mid integer; n integer; rev bigint; team text; prefix text; denied boolean;
+begin
+ email:='qa-lager-courts-'||uid||'@tests.invalid';
+ insert into auth.users(id,email,raw_app_meta_data,raw_user_meta_data) values(uid,email,'{"provider":"email","providers":["email"]}','{"full_name":"QA Court Progression"}');
+ insert into public.profiles(id,email,full_name,role,permissions,active) values(uid,email,'QA Court Progression','admin','[]',true)
+ on conflict(id) do update set email=excluded.email,full_name=excluded.full_name,role=excluded.role,permissions=excluded.permissions,active=excluded.active;
+ insert into public.protected_access_accounts(email,full_name,role,permissions,active) values(email,'QA Court Progression','admin','[]',true)
+ on conflict on constraint protected_access_accounts_pkey do update set full_name=excluded.full_name,role=excluded.role,permissions=excluded.permissions,active=excluded.active;
+ raw:=jsonb_set(private.lagercup_seed_state(),'{event,slug}',to_jsonb(slug));
+ insert into private.lagercup_events(slug,state) values(slug,raw);
+ insert into public.lagercup_public_snapshots(slug,snapshot) values(slug,private.lagercup_project(raw,1,now()));
+ perform set_config('request.jwt.claims',jsonb_build_object('sub',uid,'role','authenticated')::text,true);
+ perform set_config('role','authenticated',true);
+ s:=public.lagercup_admin_state(slug); rev:=(s->>'revision')::bigint;
+ for win in 1..2 loop
+   foreach team in array array['ressaca','cachaca'] loop
+     prefix:=case team when 'ressaca' then 'r' else 'c' end;
+     pairs:=case when win=1 then jsonb_build_array(jsonb_build_array(prefix||'-a-1',prefix||'-a-2'),jsonb_build_array(prefix||'-b-1',prefix||'-b-2'))
+       else jsonb_build_array(jsonb_build_array(prefix||'-a-1',prefix||'-b-1'),jsonb_build_array(prefix||'-a-2',prefix||'-b-2')) end;
+     s:=public.lagercup_admin_action('submit_shared_round_lineup',jsonb_build_object('window',win,'round',1,'team_id',team,'pairs',pairs),rev,slug); rev:=(s->>'revision')::bigint;
+     if s#>array['windows',(win-1)::text,'lineups',team,'0']<>'[null,null]'::jsonb then raise exception 'Opening choices leaked'; end if;
+     if not pg_temp.lager_denied('reveal_court',jsonb_build_object('window',win,'round',1,'court',1),rev,slug,'22023') then raise exception 'Opening half reveal accepted'; end if;
+     if team='ressaca' and not pg_temp.lager_denied('reveal_round',jsonb_build_object('window',win,'round',1),rev,slug,'22023') then raise exception 'Opening reveal before both teams'; end if;
+   end loop;
+   if win=2 and not pg_temp.lager_denied('reopen_match','{"match_id":6,"reason":"Dependent next window"}',rev,slug,'22023') then raise exception 'Previous window reopened after next blind submission'; end if;
+   s:=public.lagercup_admin_action('reveal_round',jsonb_build_object('window',win,'round',1),rev,slug); rev:=(s->>'revision')::bigint;
+   for c in 1..2 loop s:=public.lagercup_admin_action('start_match',jsonb_build_object('match_id',(win-1)*6+c),rev,slug); rev:=(s->>'revision')::bigint; end loop;
+   slow:=s->'matches'->((win-1)*6+1);
+   -- Save a final-looking live score, then prove that only confirming the result unlocks the court.
+   mid:=(win-1)*6+1;
+   s:=public.lagercup_admin_action('save_score',jsonb_build_object('match_id',mid,'score','{"ressaca":8,"cachaca":2}'::jsonb),rev,slug); rev:=(s->>'revision')::bigint;
+   if s#>array['windows',(win-1)::text,'rounds','1','eligible_courts']<>'[false,false]'::jsonb then raise exception 'Score-only unlocked next game'; end if;
+   if not pg_temp.lager_denied('reveal_court',jsonb_build_object('window',win,'round',2,'court',1),rev,slug,'22023') then raise exception 'Unconfirmed result allowed progression'; end if;
+   for c in 1..2 loop
+     mid:=(win-1)*6+c;
+     s:=public.lagercup_admin_action('finish_match',jsonb_build_object('match_id',mid,'score','{"ressaca":8,"cachaca":2}'::jsonb),rev,slug); rev:=(s->>'revision')::bigint;
+     if c=2 then
+       -- Later choices on Q1 are independent of Q2's result. Correction is still allowed here.
+       s:=public.lagercup_admin_action('finish_match',jsonb_build_object('match_id',mid,'score','{"ressaca":2,"cachaca":8}'::jsonb,'reason','QA correction without dependent choice'),rev,slug); rev:=(s->>'revision')::bigint;
+       s:=public.lagercup_admin_action('finish_match',jsonb_build_object('match_id',mid,'score','{"ressaca":8,"cachaca":2}'::jsonb,'reason','QA verified result'),rev,slug); rev:=(s->>'revision')::bigint;
+     end if;
+     for r in 2..3 loop
+       mid:=(win-1)*6+(r-1)*2+c;
+       expected:=case when c=1 then '[true,false]'::jsonb else '[true,true]'::jsonb end;
+       if s#>array['windows',(win-1)::text,'rounds',(r-1)::text,'eligible_courts']<>expected then raise exception 'Per-court eligibility mismatch w%,r%,c%',win,r,c; end if;
+       payload:=jsonb_build_object('window',win,'round',r,'court',c,'team_id','cachaca','pairs','[[null,null],[null,null]]'::jsonb);
+       if not pg_temp.lager_denied('submit_shared_round_lineup',payload,rev,slug,'22023') then raise exception 'Loser selected before winner'; end if;
+       foreach team in array array['ressaca','cachaca'] loop
+         prefix:=case team when 'ressaca' then 'r' else 'c' end;
+         pairs:='[[null,null],[null,null]]';
+         n:=case when win=1 then (r-1)*2+1 else (r-1)*2+c end;
+         pairs:=jsonb_set(pairs,array[(c-1)::text],case when win=1 then jsonb_build_array(prefix||case when c=1 then '-a-' else '-b-' end||n,prefix||case when c=1 then '-a-' else '-b-' end||(n+1))
+           else jsonb_build_array(prefix||'-a-'||n,prefix||'-b-'||n) end);
+         payload:=jsonb_build_object('window',win,'round',r,'court',c,'team_id',team,'pairs',pairs);
+         s:=public.lagercup_admin_action('submit_shared_round_lineup',payload,rev,slug); rev:=(s->>'revision')::bigint;
+         if team='ressaca' then
+           if s#>array['windows',(win-1)::text,'lineups',team,((r-1)*2+c-1)::text]<>pairs->(c-1) then raise exception 'Winner announcement missing'; end if;
+           if not pg_temp.lager_denied('reopen_match',jsonb_build_object('match_id',mid-2,'reason','Cannot invalidate announced strategy'),rev,slug,'22023') then raise exception 'Dependent result reopened'; end if;
+           if not pg_temp.lager_denied('reveal_court',jsonb_build_object('window',win,'round',r,'court',c),rev,slug,'22023') then raise exception 'Single team reveal accepted'; end if;
+         else
+           pub:=public.lagercup_public_state(slug);
+           if pub#>array['windows',(win-1)::text,'lineups',team,((r-1)*2+c-1)::text]<>'[null,null]'::jsonb then raise exception 'Responder secret leaked'; end if;
+         end if;
+       end loop;
+       if not pg_temp.lager_denied('reveal_round',jsonb_build_object('window',win,'round',r),rev,slug,'22023') then raise exception 'Legacy collective reveal bypass accepted'; end if;
+       s:=public.lagercup_admin_action('reveal_court',jsonb_build_object('window',win,'round',r,'court',c),rev,slug); rev:=(s->>'revision')::bigint;
+       if s#>array['windows',(win-1)::text,'rounds',(r-1)::text,'revealed_courts']<>expected then raise exception 'Reveal changed other court'; end if;
+       if not pg_temp.lager_denied('reveal_court',jsonb_build_object('window',win,'round',r,'court',c),rev-1,slug,'40001') then raise exception 'Stale reveal raced'; end if;
+       s:=public.lagercup_admin_action('start_match',jsonb_build_object('match_id',mid),rev,slug); rev:=(s->>'revision')::bigint;
+       s:=public.lagercup_admin_action('finish_match',jsonb_build_object('match_id',mid,'score','{"ressaca":8,"cachaca":2}'::jsonb),rev,slug); rev:=(s->>'revision')::bigint;
+       if c=1 and s->'matches'->((win-1)*6+1)<>slow then raise exception 'Fast court changed slow live fixture'; end if;
+     end loop;
+     if win=1 and c=1 and not pg_temp.lager_denied('submit_shared_round_lineup','{"window":2,"round":1,"team_id":"ressaca","pairs":[["r-a-1","r-b-1"],["r-a-2","r-b-2"]]}',rev,slug,'22023') then raise exception 'Second window opened with slow court incomplete'; end if;
+   end loop;
+ end loop;
+ if s#>>'{summary,completed}'<>'12' then raise exception 'Independent progression prevented full tournament'; end if;
+ perform set_config('role','postgres',true);
+ -- Preserve published legacy fixtures, draft pairs and scores during representation upgrade.
+ select e.state into raw from private.lagercup_events e where e.slug=slug;
+ raw:=jsonb_set(raw,'{windows,0}',(raw#>'{windows,0}')-'revealed_courts');
+ validated:=private.lagercup_normalize_courts(raw);
+ if validated->'matches'<>raw->'matches' or validated#>'{windows,0,lineups}'<>raw#>'{windows,0,lineups}'
+   or validated#>'{windows,0,revealed_courts}'<>'[true,true,true,true,true,true]'::jsonb then raise exception 'Court normalization lost published state'; end if;
+ -- A slow court can draw an athlete already used in a numerically LATER fast-court fixture.
+ validated:=jsonb_set(validated,'{windows,1,lineups,ressaca,3,0}','"r-a-5"');
+ validated:=validated||jsonb_build_object('substitutions',jsonb_build_array(jsonb_build_object('window',2,'team_id','ressaca','slot_index',3,'side_index',0,'in_player_id','r-a-5')));
+ perform private.lagercup_validate_lineup(validated,2,'ressaca',validated#>'{windows,1,lineups,ressaca}',true);
+ denied:=false; begin perform private.lagercup_validate_lineup(validated-'substitutions',2,'ressaca',validated#>'{windows,1,lineups,ressaca}',true); exception when sqlstate '22023' then denied:=true; end;
+ if not denied then raise exception 'Unrecorded repeated athlete accepted'; end if;
+ -- A draw on a revealed slow court must not publish a pool excluding sealed future reservations.
+ validated:=jsonb_set(validated,'{windows,1,revealed_courts,4}','false');
+ validated:=jsonb_set(validated,'{windows,1,revealed_rounds}','[1,2]');
+ validated:=jsonb_set(validated,'{substitutions,0}',(validated#>'{substitutions,0}')||jsonb_build_object('kind','injury','match_id',10,'in_name','QA drawn athlete','candidate_ids','["r-a-1","r-a-5"]'::jsonb));
+ update private.lagercup_events e set state=validated where e.slug=slug;
+ perform set_config('role','authenticated',true);
+ s:=public.lagercup_admin_state(slug); pub:=public.lagercup_public_state(slug);
+ if s->'draw_history'<>'[]'::jsonb then raise exception 'Pool exposes a sealed future reservation from another court'; end if;
+ if not exists(select 1 from jsonb_array_elements(s->'substitutions') d where d->>'match_id'='10') then raise exception 'Published substitution names hidden with private pool'; end if;
+ if exists(select 1 from jsonb_array_elements(s->'substitutions') d where d ? 'candidate_ids') then raise exception 'Sanitized substitution contains pool'; end if;
+ perform set_config('role','postgres',true);
+ validated:=jsonb_set(validated,'{windows,1,revealed_courts,4}','true');
+ update private.lagercup_events e set state=validated where e.slug=slug;
+ perform set_config('role','authenticated',true);
+ s:=public.lagercup_admin_state(slug);
+ if jsonb_array_length(s->'draw_history')<>1 then raise exception 'Audit pool did not return after sealed reservations revealed'; end if;
+ perform set_config('role','postgres',true);
+ if has_function_privilege('authenticated','private.lagercup_court_ready(jsonb,integer,integer,integer)','EXECUTE') or has_function_privilege('anon','private.lagercup_normalize_courts(jsonb)','EXECUTE') then raise exception 'New internal helpers exposed'; end if;
 end $$;
 
 select pass('Lager Cup: escalação compartilhada selada, envio cego, revelação simultânea, vencedor por quadra, ambas janelas, pontuação e auditoria');
