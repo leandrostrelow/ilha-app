@@ -103,10 +103,16 @@ insert into auth.users(id,email,raw_app_meta_data,raw_user_meta_data) values
 insert into public.profiles(id,email,full_name,role,permissions,active) values
 ('7c000000-0000-4000-8000-000000000001','ci-beer-menu@tests.invalid','Menu sintético','bar','["bar.menu"]',true),
 ('7c000000-0000-4000-8000-000000000002','ci-beer-orders@tests.invalid','Comandas sintético','bar','["bar.orders"]',true)
-on conflict(id) do update set role=excluded.role,permissions=excluded.permissions,active=true;
+on conflict(id) do update set email=excluded.email,full_name=excluded.full_name,
+  role=excluded.role,permissions=excluded.permissions,active=excluded.active;
 insert into public.protected_access_accounts(email,full_name,role,permissions,active) values
 ('ci-beer-menu@tests.invalid','Menu sintético','bar','["bar.menu"]',true),
-('ci-beer-orders@tests.invalid','Comandas sintético','bar','["bar.orders"]',true);
+('ci-beer-orders@tests.invalid','Comandas sintético','bar','["bar.orders"]',true)
+-- remember_protected_profile already creates these rows during the profile
+-- writes above in the complete migration chain. Keep the fixture deterministic
+-- both with that trigger and in the focused synthetic harness.
+on conflict(email) do update set full_name=excluded.full_name,role=excluded.role,
+  permissions=excluded.permissions,active=excluded.active;
 select set_config('request.jwt.claim.sub','7c000000-0000-4000-8000-000000000001',true);
 select set_config('request.jwt.claims','{"sub":"7c000000-0000-4000-8000-000000000001","role":"authenticated"}',true);
 set local role authenticated;
