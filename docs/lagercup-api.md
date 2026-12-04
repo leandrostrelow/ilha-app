@@ -8,9 +8,9 @@ O acesso exige `auth.uid()` e `public.current_user_role() = 'admin'`, com perfil
 
 As duas janelas têm três rodadas de dois jogos. Na janela 1, quadra 1 recebe A+A e quadra 2 B+B; na janela 2, ambas recebem A+B. Somente a primeira rodada de cada janela é às cegas. Cada equipe envia suas duas duplas completas em uma operação. Depois do envio, nenhuma conta recebe os nomes fechados, nem mesmo a que enviou. Não existe rascunho compartilhado persistente que possa ser reaberto pela outra equipe.
 
-Nas rodadas 2 e 3, a vencedora anterior de cada quadra anuncia primeiro sua dupla definitiva. A adversária consulta esse anúncio e envia a resposta, que fica fechada até a revelação. É necessário terminar os dois jogos anteriores antes da próxima rodada. A janela 2 exige os seis jogos da primeira encerrados.
+Nas rodadas 2 e 3, cada quadra avança separadamente assim que seu jogo anterior é encerrado por `finish_match`. A vencedora anuncia primeiro sua dupla definitiva; a adversária consulta esse anúncio e envia a resposta, que fica fechada até a revelação. A quadra mais rápida pode chegar à terceira rodada enquanto a outra ainda disputa a primeira. Salvar um placar parcial não libera a próxima escalação. A abertura da janela 2 continua exigindo os seis jogos da primeira encerrados.
 
-**Revelar confrontos** exige as quatro confirmações da rodada (duas equipes × duas quadras), e publica os dois jogos na mesma transação. Não há prévia na confirmação. Atletas usados na janela e retirados não aparecem como opções de escolha normal. A exceção auditada é o sorteio por lesão/desfalque.
+Na primeira rodada, **Revelar confrontos** exige as quatro confirmações (duas equipes × duas quadras), e publica os dois jogos na mesma transação. Nas rodadas seguintes, **Revelar confronto · Quadra X** exige somente o anúncio e a resposta daquele jogo. Não há prévia na confirmação. Atletas usados na janela, retirados ou reservados em outro confronto não aparecem como opções de escolha normal. A exceção auditada é o sorteio por lesão/desfalque.
 
 ## Persistência e projeções
 
@@ -30,7 +30,8 @@ Toda escrita bloqueia a edição com `FOR UPDATE`, confere a revisão e grava es
 | Ação | Payload e efeito |
 | --- | --- |
 | `submit_shared_round_lineup` | `window` 1/2, `round` 1–3, `team_id`, `pairs` com duas duplas na ordem das quadras. Na rodada 1 envia ambas; nas demais exige `court` 1/2 e confirma somente aquela quadra. |
-| `reveal_round` | `window`, `round`; exige as duas equipes completas. |
+| `reveal_round` | `window`, `round: 1`; exige as duas equipes completas e revela conjuntamente os dois jogos às cegas. |
+| `reveal_court` | `window`, `round` 2/3, `court` 1/2; revela somente o confronto daquela quadra após anúncio e resposta. |
 | `submit_shared_lineup` | `window: 3`, `team_id`, `pairs` com uma dupla A+B; confirma a escolha fechada para o desempate. |
 | `reveal_window` | `window: 3`; revela o desempate somente após as duas equipes enviarem. |
 | `draw_substitute` | `match_id`, `player_id`, `reason`; sorteia e efetiva a substituição excepcional no jogo revelado, agendado ou ao vivo. |
@@ -49,13 +50,13 @@ Se as participações extras e retiradas causarem falta de atletas para completa
 
 `lineup_mode: 'shared_sealed'` identifica o fluxo. As seis posições de `windows[].lineups` são cronológicas, duas por rodada. Posições fechadas são substituídas por valores vazios para todos. `submitted` indica prontidão sem nomes. `lineup_shortage` apresenta somente contagens de déficit por equipe/categoria.
 
-Cada janela regular inclui três entradas em `rounds`, com `number`, `blind`, `eligible`, `revealed`, `can_reveal`, `submitted: {ressaca: [false,false], cachaca: [false,false]}` e `first_teams: [null,null]`. Nas rodadas seguintes, `first_teams` identifica o vencedor anterior de cada quadra.
+Cada janela regular inclui três entradas em `rounds`, com `number`, `blind`, `eligible`, `revealed`, `can_reveal`, `submitted: {ressaca: [false,false], cachaca: [false,false]}` e `first_teams: [null,null]`. Os campos `eligible_courts`, `revealed_courts` e `can_reveal_courts` são pares de booleanos na ordem quadra 1, quadra 2; os campos agregados só são verdadeiros quando ambas atendem à condição. Nas rodadas seguintes, `first_teams` identifica o vencedor anterior de cada quadra. O estado privado mantém seis posições em `windows[].revealed_courts`; `revealed_rounds` inclui uma rodada somente quando ambos os confrontos foram revelados.
 
 Os jogos mantêm `id`, `number`, `window`, `category`, `court`, `sequence`, `scheduled_at`, `status`, `players`, `score`, `tiebreak`, `winner`, `points` e `names_snapshot`. Os IDs 1–6 pertencem à primeira janela e 7–12 à segunda; ímpares na quadra 1, pares na quadra 2. O desempate é 13 e fica em `decider`.
 
 ## Resultados e sessões
 
-Permanecem as ações de evento, equipes, jogadores, horário, início e resultados. As quadras regulares são fixas. Iniciar exige confronto revelado, etapa liberada, quadra livre e atletas sem outra partida ao vivo. Alterar um resultado anterior não pode invalidar escalações posteriores confirmadas.
+Permanecem as ações de evento, equipes, jogadores, horário, início e resultados. As quadras regulares são fixas. Iniciar exige confronto revelado, etapa liberada, quadra livre e atletas sem outra partida ao vivo. Alterar ou reabrir um resultado anterior é bloqueado se houver escolhas dependentes em jogos posteriores daquela quadra, em outra janela ou no desempate. Escolhas independentes da outra quadra não bloqueiam a correção.
 
 `save_score` não pontua a classificação; `finish_match` deriva o vencedor e recalcula os totais. Primeira janela vale um ponto por vitória, segunda vale três: 24 no total. Todos os jogos são realizados mesmo com título antecipado. Em 12–12, o super tie-break define a campeã sem acrescentar pontos regulares.
 
@@ -63,8 +64,8 @@ Permanecem as ações de evento, equipes, jogadores, horário, início e resulta
 
 ## Entrega e reconciliação
 
-A base desta entrega é `58f9af1fb6252ad94fe12f77642d59897957224e`, versão `2026-12-04.0400`. A migration local anterior `20261204124003_lagercup_private_captain_rounds.sql` está registrada em produção como `20261204125257_lagercup_private_captain_rounds`.
+A base desta entrega é `43364739e0cf9d42a05ed585b26f9df6eb24d0ba`, versão `2026-12-04.0401`. A migration local anterior `20261204130602_lagercup_shared_lineups_and_draws.sql` está registrada em produção como `20261204132128_lagercup_shared_lineups_and_draws`.
 
-O preflight encontrou revisão 5, protocolo 2, nenhum jogo ao vivo e nenhum envio confirmado; rascunhos antigos parciais permanecem preservados. Os nove corpos conferidos (ação atual, ação histórica, snapshot, projeção, visão, validação, normalização, prontidão e seed) coincidem com a versão integrada após normalizar espaços. As três migrations iniciais constam remotamente como `20261202152305`, `20261202170109` e `20261202175332`.
+O preflight encontrou revisão 9, modo `shared_sealed`, jogos 1 e 2 escalados e os demais aguardando escalação. Essas escolhas e todo o histórico devem ser preservados. Os 28 corpos de funções Lager Cup em produção coincidem com a base integrada após normalizar espaços. A nova migration é `20261204135206_lagercup_per_court_progression.sql`.
 
 Aplicar somente a nova migration desta entrega após revisão e CI; não reenviar a cadeia histórica com `db push`. Banco e site têm implantações e verificações separadas. Todos os testes de escrita usam edições e contas sintéticas em banco descartável. Não há mudanças em pagamentos, Asaas, notificações ou Edge Functions.

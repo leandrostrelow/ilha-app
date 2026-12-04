@@ -87,3 +87,21 @@ Nenhuma alteração em finanças, Asaas, notificações, contas administrativas 
 `pnpm run verify` aprovado, incluindo 22 testes do modelo/interface e 151 testes de Edge Functions. A conferência Chromium com PGlite descartável percorreu botão público, login/PIN, retorno à equipe solicitada, envio de ambas na mesma sessão, nomes fechados após envio, revelação, sorteio em jogo ao vivo e manutenção do placar. O layout de 390px não apresentou transbordamento.
 
 A simulação independente concluiu os 12 jogos e o desempate após uma lesão na primeira rodada que sorteou um atleta ainda não utilizado. As vagas posteriores sem atletas suficientes foram completadas por sorteio auditado; a repetição manual e a tentativa de refazer o sorteio foram recusadas. O teste de atualização preservou rascunhos anteriores e não voltou a expô-los a um antigo capitão. Todas essas escritas ocorreram exclusivamente no banco local sintético.
+
+## Próxima escalação por quadra — 04/12/2026
+
+Esta atualização substitui a espera conjunta das rodadas 2 e 3 em ambas as janelas. **Confirmar resultado** encerra o jogo e libera a próxima escalação daquela quadra: a vencedora anuncia, a adversária responde, e **Revelar confronto · Quadra X** publica somente aquele jogo. **Salvar placar** continua sendo parcial e não libera a sequência. A outra quadra pode continuar jogando; a mais rápida pode avançar até sua terceira rodada.
+
+A primeira rodada de cada janela permanece às cegas, com envio das duas duplas por equipe e revelação conjunta. A janela 2 só abre depois dos seis jogos da primeira. O sorteio por desfalque, a disponibilidade dos atletas, o sigilo das escolhas e a auditoria permanecem. Correções e reaberturas respeitam as escolhas dependentes na mesma quadra e nas janelas seguintes, sem bloquear por escolhas independentes da outra quadra.
+
+### Base, alvo e preservação
+
+Base Git `43364739e0cf9d42a05ed585b26f9df6eb24d0ba`, versão anterior `2026-12-04.0401`; entrega `2026-12-04.0402`. Alvo Supabase `lkqtgptebkgfwguykxhv`, edição `lagercup-2026`. O preflight encontrou revisão 9, jogos 1 e 2 escalados e dez confrontos aguardando escalação. Os 28 corpos de funções Lager Cup coincidem com a base versionada após normalização de espaços.
+
+A migration local anterior `20261204130602_lagercup_shared_lineups_and_draws.sql` está registrada remotamente como `20261204132128_lagercup_shared_lineups_and_draws`. Aplicar isoladamente `20261204135206_lagercup_per_court_progression.sql` após revisão e CI, preservando confrontos, escolhas, resultados e histórico. A adaptação acrescenta a representação de revelação por quadra e registra sua própria revisão auditada; não reinicia a edição. Não reaplicar migrations históricas nem alterar Edge Functions.
+
+### Validação por quadra
+
+`pnpm run verify` aprovado, com 26 testes do modelo/interface e 151 de Edge Functions. A simulação independente em PGlite descartável concluiu os 12 jogos e o desempate, avançando a quadra 1 até a terceira rodada enquanto a quadra 2 ainda disputava a primeira, nas duas janelas. Conferiu placar parcial sem liberação, anúncio e resposta, revelação individual, correções dependentes, reserva de atletas, concorrência e preservação do estado anterior ao atualizar.
+
+O Chromium percorreu os mesmos botões da página com banco sintético, incluindo a abertura inicial às cegas e a liberação por quadra; a tela de 390px não apresentou transbordamento. Regressões independentes cobriram sorteio que repete atleta de um jogo numericamente posterior já encerrado e a ocultação do histórico completo de candidatos enquanto houver reservas fechadas em outra quadra. Os testes usam o trigger real de provisionamento de acesso protegido; nenhuma partida ou escalação de produção foi usada para testar escrita.

@@ -90,14 +90,19 @@ export function roundState(snapshot, round, windowNumber = 2) {
   const matches = valid ? orderedMatches(snapshot).filter((match) => match.window === win && Math.ceil((match.number - offset) / 2) === number) : [];
   const windowState = snapshot.windows?.find((item) => item.number === win);
   const server = windowState?.rounds?.find((item) => item.number === number);
-  const revealed = server ? Boolean(server.revealed) : (windowState?.revealed_rounds || []).includes(number);
-  const previous = (snapshot.matches || []).filter((match) => match.window < win || match.window === win && Math.ceil((match.number - offset) / 2) < number);
-  const previousComplete = valid && previous.length === offset + (number - 1) * 2 && previous.every((match) => match.status === 'finished');
-  const eligible = previousComplete && server?.eligible === true;
   const submitted = server?.submitted || { ressaca: [false, false], cachaca: [false, false] };
   const firstTeams = server?.first_teams || [null, null];
-  const canReveal = eligible && !revealed && server?.can_reveal === true && TEAM_IDS.every((team) => submitted[team]?.length === 2 && submitted[team].every((value) => value === true));
-  return { matches, revealed, eligible, canEdit: eligible && !revealed, canReveal, submitted, firstTeams, blind: number === 1, complete: matches.length === 2 && matches.every((match) => match.status === 'finished') };
+  const firstWindow = (snapshot.matches || []).filter((match) => match.window === 1);
+  const windowReady = valid && (win === 1 || firstWindow.length === 6 && firstWindow.every((match) => match.status === 'finished'));
+  const eligibleCourts = [1, 2].map((court) => {
+    const previous = (snapshot.matches || []).filter((match) => match.window === win && match.court === court && Math.ceil((match.number - offset) / 2) < number);
+    return windowReady && previous.length === number - 1 && previous.every((match) => match.status === 'finished') && server?.eligible_courts?.[court - 1] === true;
+  });
+  const revealedCourts = [0, 1].map((index) => server?.revealed_courts?.[index] === true);
+  const eligible = eligibleCourts.every(Boolean), revealed = revealedCourts.every(Boolean);
+  const canRevealCourts = [0, 1].map((index) => eligibleCourts[index] && !revealedCourts[index] && server?.can_reveal_courts?.[index] === true && TEAM_IDS.every((team) => submitted[team]?.[index] === true));
+  const canReveal = eligible && !revealed && canRevealCourts.every(Boolean) && server?.can_reveal === true;
+  return { matches, revealed, eligible, eligibleCourts, revealedCourts, canRevealCourts, canEdit: eligible && !revealed, canReveal, submitted, firstTeams, blind: number === 1, complete: matches.length === 2 && matches.every((match) => match.status === 'finished') };
 }
 
 export function roundPairs(snapshot, teamId, round, windowNumber = 2) {
@@ -112,16 +117,22 @@ export function playerWithdrawn(snapshot, player) {
 
 export function roundUsedPlayers(snapshot, teamId, round, windowNumber = 2) {
   const win = Number(windowNumber), offset = (win - 1) * 6;
-  const earlierMatches = (snapshot.matches || []).filter((match) => match.window === win && Math.ceil((match.number - offset) / 2) < Number(round));
-  return new Set(earlierMatches.flatMap((match) => [...(match.players?.[teamId] || []), ...(match.participated_players?.[teamId] || [])]).filter(Boolean));
+  const assignedMatches = (snapshot.matches || []).filter((match) => match.window === win && (Math.ceil((match.number - offset) / 2) < Number(round) || ['scheduled', 'live', 'finished'].includes(match.status) || match.participated_players?.[teamId]?.length));
+  return new Set(assignedMatches.flatMap((match) => [...(match.players?.[teamId] || []), ...(match.participated_players?.[teamId] || [])]).filter(Boolean));
+}
+
+function reservedLineupPlayers(snapshot, teamId, windowNumber) {
+  const announced = snapshot.windows?.find((item) => item.number === Number(windowNumber))?.lineups?.[teamId] || [];
+  const reserved = [...(snapshot.matches || []), snapshot.decider].filter((match) => ['scheduled', 'live'].includes(match?.status)).flatMap((match) => match.players?.[teamId] || []);
+  return new Set([...announced.flat(), ...reserved].filter(Boolean));
 }
 
 export function availableLineupPlayers(snapshot, teamId, category, windowNumber, round, pairs = [], selected = null) {
   const used = Number(windowNumber) === 3 ? new Set() : roundUsedPlayers(snapshot, teamId, round, windowNumber);
   const active = [...(snapshot.matches || []), snapshot.decider].filter((match) => match?.status === 'live').flatMap((match) => TEAM_IDS.flatMap((team) => match.players?.[team] || []));
   const chosen = new Set(pairs.flat().filter((id) => id && id !== selected));
-  const announced = Number(windowNumber) === 3 ? [] : roundPairs(snapshot, teamId, round, windowNumber).flat().filter(Boolean);
-  return snapshot.players.filter((player) => player.team_id === teamId && player.category === category && !playerWithdrawn(snapshot, player) && !used.has(player.id) && !active.includes(player.id) && !announced.includes(player.id) && !chosen.has(player.id));
+  const reserved = reservedLineupPlayers(snapshot, teamId, windowNumber);
+  return snapshot.players.filter((player) => player.team_id === teamId && player.category === category && !playerWithdrawn(snapshot, player) && !used.has(player.id) && !active.includes(player.id) && !reserved.has(player.id) && !chosen.has(player.id));
 }
 
 export function courtLineupState(snapshot, teamId, windowNumber, round, court) {
@@ -131,7 +142,7 @@ export function courtLineupState(snapshot, teamId, windowNumber, round, court) {
   const submitted = progress.submitted[teamId]?.[index] === true;
   const firstTeam = progress.firstTeams[index];
   const waiting = Number(round) > 1 && ( !TEAM_IDS.includes(firstTeam) || firstTeam !== teamId && progress.submitted[firstTeam]?.[index] !== true );
-  return { submitted, firstTeam, waiting, canEdit: own && [0, 1].includes(index) && progress.canEdit && !submitted && !waiting };
+  return { submitted, firstTeam, waiting, canEdit: own && [0, 1].includes(index) && progress.eligibleCourts[index] && !progress.revealedCourts[index] && !submitted && !waiting };
 }
 
 export function validateRoundLineup(snapshot, teamId, round, pairs, complete = false, windowNumber = 2, court = null) {
@@ -139,9 +150,11 @@ export function validateRoundLineup(snapshot, teamId, round, pairs, complete = f
   if (court !== null && ![1, 2].includes(Number(court))) return 'Quadra inválida.';
   const categories = roundCategories(windowNumber);
   const used = roundUsedPlayers(snapshot, teamId, round, windowNumber);
+  const reserved = reservedLineupPlayers(snapshot, teamId, windowNumber);
   const draws = { A: 0, B: 0 };
   const shortage = snapshot.windows?.find((item) => item.number === Number(windowNumber))?.lineup_shortage?.[teamId] || {};
   for (let row = 0; row < pairs.length; row += 1) {
+    if (court !== null && row !== Number(court) - 1) continue;
     const pair = pairs[row];
     if (!Array.isArray(pair) || pair.length !== 2) return 'Cada dupla precisa de dois atletas.';
     for (let side = 0; side < 2; side += 1) {
@@ -157,6 +170,7 @@ export function validateRoundLineup(snapshot, teamId, round, pairs, complete = f
       if (!player || player.team_id !== teamId || player.category !== categories[row][side]) return 'Selecione um atleta da equipe e categoria indicadas.';
       if (playerWithdrawn(snapshot, player)) return 'Este atleta foi retirado do torneio e não pode ser escalado.';
       if (used.has(id)) return 'Cada atleta só pode aparecer uma vez nesta janela.';
+      if (reserved.has(id)) return 'Este atleta já está escalado ou em quadra. Selecione outro atleta disponível.';
       used.add(id);
     }
   }
@@ -176,7 +190,7 @@ export function canPreserveLineupDraft(previous, fresh, params, pairs) {
   const after = roundMode ? roundPairs(fresh, team, round, win) : afterWindow?.lineups?.[team] || [[null, null]];
   const editable = roundMode ? rows.every((row) => courtLineupState(fresh, team, win, round, row + 1).canEdit) : win === 3 && fresh.summary?.decider_required && !afterWindow?.revealed && !afterWindow?.submitted?.[team];
   if (!editable || rows.some((row) => JSON.stringify(before[row]) !== JSON.stringify(after[row]))) return false;
-  const merged = structuredClone(after);
+  const merged = after.map(() => [null, null]);
   for (const row of rows) merged[row] = pairs[row];
   return !(roundMode ? validateRoundLineup(fresh, team, round, merged, false, win, court) : validateLineup(fresh, team, win, merged));
 }
