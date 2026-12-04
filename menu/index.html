@@ -1280,6 +1280,7 @@
     <video id="menuTvTransitionVideo" aria-label="Transição visual da TV" muted autoplay playsinline webkit-playsinline preload="auto" controlslist="nodownload nofullscreen noremoteplayback" disablepictureinpicture disableremoteplayback x-webkit-airplay="deny" tabindex="-1"></video>
   </div>
 
+  <script src="/menu/tv-weather.js"></script>
   <script src="/menu/beer-ranking.js"></script>
   <script>
     (function () {
@@ -1333,13 +1334,30 @@
       let beerRankingPageTimer = 0;
       let beerRankingPayload = '';
       let beerRankingObservedDay = IlhaBeerRanking.dayKey();
+      const beerWeather = IlhaTvWeather.create(paintBeerLocal);
+      let beerLocalMarkup = '';
 
       function tvSlides() {
         return currentEventSlides.concat(currentBeerRanking ? [{ mediaType: 'beer-ranking', durationSeconds: currentBeerRanking.duration_seconds }] : []);
       }
 
       function paintBeerRanking() {
-        document.getElementById('menuBeerRanking').innerHTML = IlhaBeerRanking.render(currentBeerRanking, beerRankingPage, beerRankingState, { controls: RANKING_ONLY_VIEW, fullscreen: Boolean(document.fullscreenElement) });
+        document.getElementById('menuBeerRanking').innerHTML = IlhaBeerRanking.render(currentBeerRanking, beerRankingPage, beerRankingState, { controls: RANKING_ONLY_VIEW, fullscreen: Boolean(document.fullscreenElement), weather: beerWeather.snapshot(), now: new Date() });
+        beerLocalMarkup = '';
+        paintBeerLocal();
+      }
+
+      function paintBeerLocal() {
+        const frame = document.getElementById('menuBeerRanking');
+        if (MOBILE_MENU_VIEW || frame.hidden) return;
+        const local = frame.querySelector('.beer-ranking-local');
+        if (!local) return;
+        const now = new Date();
+        // Keep the rest of the ranking still while the clock advances.
+        now.setSeconds(0, 0);
+        const markup = IlhaTvWeather.renderHeader(beerWeather.snapshot(now), now);
+        if (markup !== beerLocalMarkup) { local.innerHTML = markup; beerLocalMarkup = markup; }
+        if (!document.hidden) beerWeather.refresh();
       }
 
       async function loadBeerRanking() {
@@ -2078,10 +2096,11 @@
           }
           loadBeerRanking();
         }
-        const timeLabel = now.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+        paintBeerLocal();
+        const timeLabel = IlhaTvWeather.clock(now);
         document.getElementById('menuClock').textContent = timeLabel;
         document.getElementById('menuControlClock').textContent = timeLabel;
-        document.getElementById('menuDate').textContent = now.toLocaleDateString('pt-BR', { weekday: 'long', day: '2-digit', month: 'long' });
+        document.getElementById('menuDate').textContent = now.toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo', weekday: 'long', day: '2-digit', month: 'long' });
       }
 
       function syncFullscreenButton() {
