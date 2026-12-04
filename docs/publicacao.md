@@ -32,7 +32,7 @@ Abra um pull request para `main`. Desde 06/11/2026, aprovação de outra pessoa 
 1. Confira o preview da Vercel. Um preview deste projeto ainda consulta os serviços existentes: testes visuais e leituras são adequados; testes de pagamento, cadastro, exclusão ou envio precisam de staging sintético.
 2. Depois da revisão técnica e dos testes obrigatórios aprovados, faça o merge pelo PR. Aprovação de outra pessoa é opcional. O merge integra o código, mas não implanta banco, Edge Functions nem publica o domínio.
 3. Aguarde também o CI da `main` e o build Vercel de produção ficarem prontos. Confira o SHA completo do merge. Esse build fica preparado, sem mudar o domínio oficial.
-4. Com a CLI da Vercel autenticada na sua própria conta, publique o build aprovado:
+4. Com as CLIs da Vercel e do GitHub (`gh`) autenticadas na sua própria conta, publique o build aprovado. Confira o login do GitHub com `gh auth status --hostname github.com`; se necessário, use `gh auth login --hostname github.com`. A conferência de SHA e checks usa essa sessão, sem copiar tokens para o comando ou para arquivos do projeto:
 
 ```sh
 pnpm run release:publish dpl_IDENTIFICADOR SHA_COMPLETO_DE_40_CARACTERES --confirm

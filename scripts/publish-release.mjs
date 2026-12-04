@@ -17,9 +17,19 @@ const vc = (...args) => execFileSync('pnpm', ['dlx', 'vercel@65.11.0', ...args, 
 }).trim();
 const api = route => JSON.parse(vc('api', `${route}?teamId=${team}`));
 const gh = async route => {
-  const response = await fetch(`https://api.github.com/repos/leandrostrelow/ilha-app/${route}`, { headers: { Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28' } });
-  if (!response.ok) throw new Error(`GitHub indisponível para conferência (${response.status}); publicação bloqueada.`);
-  return response.json();
+  try {
+    // The CLI keeps credentials private and avoids the shared anonymous API limit.
+    const response = execFileSync('gh', [
+      'api', `repos/leandrostrelow/ilha-app/${route}`, '--hostname', 'github.com', '--method', 'GET',
+      '-H', 'Accept: application/vnd.github+json', '-H', 'X-GitHub-Api-Version: 2022-11-28'
+    ], {
+      encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 30000, maxBuffer: 8 * 1024 * 1024,
+      env: { ...process.env, GH_PROMPT_DISABLED: '1', GH_DEBUG: '' }
+    });
+    return JSON.parse(response);
+  } catch {
+    throw new Error('Não foi possível conferir o GitHub; publicação bloqueada. Confira a instalação da CLI gh e o login em github.com com gh auth status.');
+  }
 };
 const deployment = api(`/v13/deployments/${deploymentId}`);
 if (deployment.projectId !== project || deployment.target !== 'production' || deployment.readyState !== 'READY' || deployment.source !== 'git' || deployment.meta?.githubCommitSha !== expectedSha || deployment.meta?.githubCommitRef !== 'main' || deployment.meta?.githubRepo !== 'ilha-app' || deployment.meta?.githubOrg !== 'leandrostrelow') throw new Error('A publicação precisa ser um build Git pronto da main do Ilha e do commit aprovado.');
