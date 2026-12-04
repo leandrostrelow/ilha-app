@@ -2278,9 +2278,10 @@ test('TV do Bar alterna cardapio, imagens e videos MP4 com tempo individual', ()
   assert.match(functionSource(adminSource, 'saveBarTvEventArt'), /media_type:\s*slide\.mediaType[\s\S]*media_url:\s*slide\.mediaUrl/);
   assert.match(functionSource(menuSource, 'startEventSlideshow'), /eventSlideshowIndex = 0[\s\S]*showMenuSlideshowItem/);
   const nextSlideshowItem = functionSource(menuSource, 'showNextEventSlideshowItem');
-  assert.match(nextSlideshowItem, /currentEventSlides\.length \* 2/);
+  assert.match(nextSlideshowItem, /const slides = tvSlides\(\)/);
+  assert.match(nextSlideshowItem, /slides\.length \* 2/);
   assert.match(nextSlideshowItem, /eventSlideshowIndex % 2 === 0[\s\S]*showMenuSlideshowItem/);
-  assert.match(nextSlideshowItem, /currentEventSlides\[Math\.floor\(eventSlideshowIndex \/ 2\)\]/);
+  assert.match(nextSlideshowItem, /slides\[Math\.floor\(eventSlideshowIndex \/ 2\)\]/);
   assert.match(functionSource(menuSource, 'showMenuSlideshowItem'), /clearTimeout\(eventSlideshowTimer\)[\s\S]*scheduleEventSlideshow\(menuSlideDurationSeconds\)/);
   const slideshowDelay = loadFunction(menuSource, 'eventSlideshowDelayMs');
   assert.equal(slideshowDelay(10), 10000);
@@ -2335,7 +2336,8 @@ test('TV do Bar aceita transicao WebM transparente sem consumir vaga do slidesho
 });
 
 test('atalhos do cardapio abrem no navegador e também dentro do ADM Bar instalado', () => {
-  assert.equal((adminSource.match(/data-bar-menu-preview/g) || []).length, 4);
+  assert.equal((adminSource.match(/data-bar-menu-preview/g) || []).length, 5);
+  assert.match(adminSource, /href="\/menu\/\?ranking=1&amp;layout=vertical"[^>]*data-bar-menu-preview/);
   const openPreview = functionSource(adminSource, 'openBarMenuPreview');
   assert.match(openPreview, /event\.preventDefault\(\)/);
   assert.match(openPreview, /barAppIsInstalled\(\)[\s\S]*window\.location\.assign\(destination\)/);

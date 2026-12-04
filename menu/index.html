@@ -14,6 +14,7 @@
       }
     })();
   </script>
+  <link rel="stylesheet" href="/menu/beer-ranking.css" />
   <style>
     :root {
       color-scheme: light;
@@ -1040,12 +1041,13 @@
       backdrop-filter: none;
     }
 
-    body.is-menu-fullscreen .menu-view-controls > :not(#menuFullscreenBtn):not(#menuEventArtBtn) {
+    body.is-menu-fullscreen .menu-view-controls > :not(#menuFullscreenBtn):not(#menuEventArtBtn):not(#menuBeerRankingBtn) {
       display: none !important;
     }
 
     body.is-menu-fullscreen #menuFullscreenBtn,
-    body.is-menu-fullscreen #menuEventArtBtn {
+    body.is-menu-fullscreen #menuEventArtBtn,
+    body.is-menu-fullscreen #menuBeerRankingBtn {
       width: 34px;
       min-width: 34px;
       min-height: 34px;
@@ -1056,19 +1058,22 @@
     }
 
     body.is-menu-fullscreen #menuFullscreenBtn:hover,
-    body.is-menu-fullscreen #menuEventArtBtn:hover {
+    body.is-menu-fullscreen #menuEventArtBtn:hover,
+    body.is-menu-fullscreen #menuBeerRankingBtn:hover {
       border-color: var(--lime);
       background: var(--lime);
       color: #29420b;
     }
 
     body.is-menu-fullscreen #menuFullscreenBtn .menu-view-label,
-    body.is-menu-fullscreen #menuEventArtBtn .menu-view-label {
+    body.is-menu-fullscreen #menuEventArtBtn .menu-view-label,
+    body.is-menu-fullscreen #menuBeerRankingBtn .menu-view-label {
       display: none;
     }
 
     body.is-menu-fullscreen #menuFullscreenBtn .menu-view-icon,
-    body.is-menu-fullscreen #menuEventArtBtn .menu-view-icon {
+    body.is-menu-fullscreen #menuEventArtBtn .menu-view-icon,
+    body.is-menu-fullscreen #menuBeerRankingBtn .menu-view-icon {
       font-size: 16px;
     }
 
@@ -1243,6 +1248,7 @@
           <button class="menu-view-btn" type="button" data-menu-theme="light" aria-label="Tema claro" title="Tema claro" aria-pressed="false"><span class="menu-view-icon" aria-hidden="true">☀</span><span class="menu-view-label">Claro</span></button>
           <button class="menu-view-btn" type="button" data-menu-theme="dark" aria-label="Tema escuro" title="Tema escuro" aria-pressed="false"><span class="menu-view-icon" aria-hidden="true">◐</span><span class="menu-view-label">Escuro</span></button>
           <button class="menu-view-btn" type="button" id="menuEventArtBtn" aria-label="Abrir arte do evento" title="Arte do evento" hidden><span class="menu-view-icon" aria-hidden="true">▣</span><span class="menu-view-label">Arte</span></button>
+          <button class="menu-view-btn" type="button" id="menuBeerRankingBtn" aria-label="Abrir BEER SCORE" title="BEER SCORE" hidden><span class="menu-view-icon" aria-hidden="true">♜</span><span class="menu-view-label">BEER SCORE</span></button>
           <button class="menu-view-btn" type="button" id="menuFullscreenBtn" aria-label="Ativar tela cheia" title="Tela cheia" aria-pressed="false"><span class="menu-view-icon" aria-hidden="true">⛶</span><span class="menu-view-label" id="menuFullscreenLabel">Tela cheia</span></button>
           <span class="menu-control-clock" aria-label="Hora atual"><span class="menu-control-clock-icon" aria-hidden="true">◷</span><strong id="menuControlClock">--:--</strong></span>
         </div>
@@ -1266,6 +1272,7 @@
   <div class="menu-event-art" id="menuEventArt" role="dialog" aria-modal="true" aria-label="Mídia vertical do evento" hidden>
     <img class="menu-event-art-media" id="menuEventArtImage" alt="Arte do evento no Ilha Bar" hidden />
     <video class="menu-event-art-media" id="menuEventArtVideo" aria-label="Vídeo do evento no Ilha Bar" muted autoplay playsinline webkit-playsinline preload="auto" controlslist="nodownload nofullscreen noremoteplayback" disablepictureinpicture disableremoteplayback x-webkit-airplay="deny" tabindex="-1" hidden></video>
+    <section class="beer-ranking-frame" id="menuBeerRanking" aria-label="BEER SCORE de hoje" hidden></section>
     <button class="menu-event-art-close" type="button" id="menuEventArtClose" aria-label="Fechar mídia do evento" title="Voltar ao cardápio">×</button>
   </div>
 
@@ -1273,6 +1280,7 @@
     <video id="menuTvTransitionVideo" aria-label="Transição visual da TV" muted autoplay playsinline webkit-playsinline preload="auto" controlslist="nodownload nofullscreen noremoteplayback" disablepictureinpicture disableremoteplayback x-webkit-airplay="deny" tabindex="-1"></video>
   </div>
 
+  <script src="/menu/beer-ranking.js"></script>
   <script>
     (function () {
       'use strict';
@@ -1280,6 +1288,7 @@
       const SUPABASE_URL = 'https://lkqtgptebkgfwguykxhv.supabase.co';
       const SUPABASE_ANON_KEY = 'sb_publishable_zcX8te5g99p0bA12xy_E-A_MTyNpJNx';
       const MOBILE_MENU_VIEW = new URLSearchParams(window.location.search).get('view') === 'mobile' || /^\/cardapio\/?$/.test(window.location.pathname);
+      const RANKING_ONLY_VIEW = !MOBILE_MENU_VIEW && new URLSearchParams(window.location.search).get('ranking') === '1';
       const MENU_VISIBILITY_FIELD = MOBILE_MENU_VIEW ? 'menu_visible' : 'menu_tv_visible';
       const MENU_QUERY = 'bar_products?select=id,name,category,sale_price,image_url,notes,menu_featured,menu_sort_order,updated_at&active=eq.true&' + MENU_VISIBILITY_FIELD + '=eq.true&order=category.asc,menu_sort_order.asc,name.asc';
       const EVENT_ART_QUERY = 'bar_tv_event_art?select=image_url,slides,menu_duration_seconds,transition_url,transition_active,updated_at&id=eq.true&active=eq.true&limit=1';
@@ -1317,6 +1326,80 @@
       let lastEventSlideshowPayload = '';
       const failedEventMediaAt = new Map();
       let eventArtOpenedFullscreen = false;
+      let currentBeerRanking = null;
+      let beerRankingState = 'loading';
+      let beerRankingInFlight = false;
+      let beerRankingPage = 0;
+      let beerRankingPageTimer = 0;
+      let beerRankingPayload = '';
+      let beerRankingObservedDay = IlhaBeerRanking.dayKey();
+
+      function tvSlides() {
+        return currentEventSlides.concat(currentBeerRanking ? [{ mediaType: 'beer-ranking', durationSeconds: currentBeerRanking.duration_seconds }] : []);
+      }
+
+      function paintBeerRanking() {
+        document.getElementById('menuBeerRanking').innerHTML = IlhaBeerRanking.render(currentBeerRanking, beerRankingPage, beerRankingState, { controls: RANKING_ONLY_VIEW, fullscreen: Boolean(document.fullscreenElement) });
+      }
+
+      async function loadBeerRanking() {
+        if (MOBILE_MENU_VIEW || beerRankingInFlight) return;
+        beerRankingInFlight = true;
+        const previousSettings = JSON.stringify([Boolean(currentBeerRanking), currentBeerRanking && currentBeerRanking.duration_seconds]);
+        try {
+          const result = await fetchMenuRequest(SUPABASE_URL + '/rest/v1/rpc/public_bar_beer_ranking', {
+            method: 'POST', headers: { apikey: SUPABASE_ANON_KEY, 'Content-Type': 'application/json' }, body: '{}', cache: 'no-store'
+          }, response => response.json());
+          if (!result.response.ok) throw new Error('Ranking indisponível.');
+          currentBeerRanking = IlhaBeerRanking.normalize(result.body);
+          beerRankingState = result.body && result.body.enabled === false ? 'disabled' : currentBeerRanking ? 'empty' : 'unavailable';
+        } catch (error) {
+          // Never leave yesterday's totals or a disabled ranking on a public TV.
+          currentBeerRanking = null;
+          beerRankingState = 'unavailable';
+        } finally {
+          beerRankingInFlight = false;
+        }
+        document.getElementById('menuBeerRankingBtn').hidden = !currentBeerRanking;
+        const nextPayload = JSON.stringify([currentBeerRanking, beerRankingState]);
+        if (beerRankingPayload !== nextPayload) {
+          beerRankingPayload = nextPayload;
+          beerRankingPage = currentBeerRanking ? beerRankingPage % IlhaBeerRanking.pageCount(currentBeerRanking) : 0;
+          if (!document.getElementById('menuBeerRanking').hidden) paintBeerRanking();
+        }
+        const nextSettings = JSON.stringify([Boolean(currentBeerRanking), currentBeerRanking && currentBeerRanking.duration_seconds]);
+        if (RANKING_ONLY_VIEW) {
+          if (document.getElementById('menuBeerRanking').hidden) showBeerRankingSlide(false);
+        } else if (previousSettings !== nextSettings) {
+          startEventSlideshow();
+        }
+      }
+
+      function showBeerRankingSlide(openedManually) {
+        if (!currentBeerRanking && !RANKING_ONLY_VIEW) return showMenuSlideshowItem();
+        ++eventSlideshowTransitionEpoch;
+        clearTimeout(eventSlideshowTimer);
+        clearTimeout(eventSlideshowTransitionTimer);
+        clearTimeout(eventSlideshowLoadTimer);
+        resetEventArtMedia();
+        const overlay = document.getElementById('menuEventArt');
+        const frame = document.getElementById('menuBeerRanking');
+        overlay.setAttribute('aria-label', 'BEER SCORE de hoje');
+        overlay.hidden = false;
+        frame.hidden = false;
+        if (openedManually) beerRankingPage = 0;
+        paintBeerRanking();
+        document.body.classList.add('is-event-art-open');
+        document.body.classList.toggle('is-event-art-manual', openedManually === true && !RANKING_ONLY_VIEW);
+        requestAnimationFrame(function () { if (!frame.hidden) overlay.classList.add('is-visible'); });
+        beerRankingPageTimer = setInterval(function () {
+          if (document.hidden || !currentBeerRanking || frame.hidden || IlhaBeerRanking.pageCount(currentBeerRanking) === 1) return;
+          beerRankingPage = (beerRankingPage + 1) % IlhaBeerRanking.pageCount(currentBeerRanking);
+          paintBeerRanking();
+        }, 6000);
+        if (!RANKING_ONLY_VIEW) scheduleEventSlideshow(currentBeerRanking.duration_seconds);
+      }
+
 
       function escapeHtml(value) {
         return String(value == null ? '' : value).replace(/[&<>'"]/g, function (char) {
@@ -1618,7 +1701,7 @@
 
       function scheduleMenuSync() {
         clearTimeout(appSyncTimer);
-        appSyncTimer = setTimeout(loadMenu, 180);
+        appSyncTimer = setTimeout(function () { loadMenu(); loadBeerRanking(); }, 180);
       }
 
       function initAppSync() {
@@ -1639,7 +1722,7 @@
       }
 
       async function loadEventArt() {
-        if (MOBILE_MENU_VIEW) return;
+        if (MOBILE_MENU_VIEW || RANKING_ONLY_VIEW) return;
         try {
           const result = await fetchMenuRequest(SUPABASE_URL + '/rest/v1/' + EVENT_ART_QUERY, {
             headers: { apikey: SUPABASE_ANON_KEY },
@@ -1696,11 +1779,17 @@
 
       function scheduleEventSlideshow(seconds) {
         clearTimeout(eventSlideshowTimer);
-        if (!currentEventSlides.length || document.hidden) return;
+        if (!tvSlides().length || document.hidden || RANKING_ONLY_VIEW) return;
         eventSlideshowTimer = setTimeout(showNextEventSlideshowItem, eventSlideshowDelayMs(seconds));
       }
 
       function resetEventArtMedia() {
+        clearInterval(beerRankingPageTimer);
+        const rankingFrame = document.getElementById('menuBeerRanking');
+        if (!rankingFrame.hidden && currentBeerRanking && !RANKING_ONLY_VIEW) {
+          beerRankingPage = (beerRankingPage + 1) % IlhaBeerRanking.pageCount(currentBeerRanking);
+        }
+        rankingFrame.hidden = true;
         const image = document.getElementById('menuEventArtImage');
         const video = document.getElementById('menuEventArtVideo');
         image.onload = null;
@@ -1807,6 +1896,7 @@
       }
 
       function showMenuSlideshowItem() {
+        if (RANKING_ONLY_VIEW) return showBeerRankingSlide(false);
         const overlay = document.getElementById('menuEventArt');
         const image = document.getElementById('menuEventArtImage');
         const video = document.getElementById('menuEventArtVideo');
@@ -1831,15 +1921,16 @@
       }
 
       function showNextEventSlideshowItem() {
-        if (!currentEventSlides.length) return showMenuSlideshowItem();
+        const slides = tvSlides();
+        if (!slides.length) return showMenuSlideshowItem();
         // Keep the menu between every uploaded media item. Besides making the
         // sequence predictable, this prevents a long run of videos from
         // effectively hiding the menu from customers watching the TV.
-        const sequenceLength = currentEventSlides.length * 2;
+        const sequenceLength = slides.length * 2;
         eventSlideshowIndex = (eventSlideshowIndex + 1) % sequenceLength;
         playTvTransition(function () {
           if (eventSlideshowIndex % 2 === 0) return showMenuSlideshowItem();
-          const slide = currentEventSlides[Math.floor(eventSlideshowIndex / 2)];
+          const slide = slides[Math.floor(eventSlideshowIndex / 2)];
           showEventArtSlide(slide);
         });
       }
@@ -1855,6 +1946,8 @@
       }
 
       function showEventArtSlide(slide, openedManually) {
+        if (slide && slide.mediaType === 'beer-ranking') return showBeerRankingSlide(openedManually);
+        document.getElementById('menuEventArt').setAttribute('aria-label', 'Mídia vertical do evento');
         if (!slide || !slide.mediaUrl) return showMenuSlideshowItem();
         document.body.classList.toggle('is-event-art-manual', openedManually === true);
         const overlay = document.getElementById('menuEventArt');
@@ -1973,6 +2066,18 @@
 
       function updateClock() {
         const now = new Date();
+        const today = IlhaBeerRanking.dayKey(now);
+        if (today !== beerRankingObservedDay) {
+          beerRankingObservedDay = today;
+          currentBeerRanking = null;
+          beerRankingState = 'loading';
+          document.getElementById('menuBeerRankingBtn').hidden = true;
+          if (!document.getElementById('menuBeerRanking').hidden) {
+            if (RANKING_ONLY_VIEW) paintBeerRanking();
+            else showMenuSlideshowItem();
+          }
+          loadBeerRanking();
+        }
         const timeLabel = now.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
         document.getElementById('menuClock').textContent = timeLabel;
         document.getElementById('menuControlClock').textContent = timeLabel;
@@ -2009,7 +2114,15 @@
         button.addEventListener('click', function () { setMenuTheme(button.dataset.menuTheme); });
       });
       document.getElementById('menuEventArtBtn').addEventListener('click', openEventArt);
+      document.getElementById('menuBeerRankingBtn').addEventListener('click', function () {
+        eventSlideshowIndex = 2 * currentEventSlides.length + 1;
+        showBeerRankingSlide(true);
+      });
       document.getElementById('menuEventArtClose').addEventListener('click', function () { closeEventArt(); });
+      document.getElementById('menuEventArtClose').hidden = RANKING_ONLY_VIEW;
+      document.getElementById('menuBeerRanking').addEventListener('click', function (event) {
+        if (event.target.closest('[data-beer-ranking-fullscreen]')) toggleFullscreen();
+      });
       document.getElementById('menuFullscreenBtn').addEventListener('click', toggleFullscreen);
       document.getElementById('menuMobileCategories').addEventListener('click', function (event) {
         const button = event.target.closest('[data-menu-category-filter]');
@@ -2023,6 +2136,7 @@
           closeEventArt(false);
         }
         syncFullscreenButton();
+        if (RANKING_ONLY_VIEW) paintBeerRanking();
         requestAnimationFrame(fitMenuToViewport);
       });
       document.addEventListener('keydown', function (event) {
@@ -2038,9 +2152,11 @@
       initAppSync();
       loadMenu();
       loadEventArt();
+      loadBeerRanking();
+      if (RANKING_ONLY_VIEW) { document.title = 'BEER SCORE | Ilha Bar'; showBeerRankingSlide(false); }
       setInterval(updateClock, 1000);
       setInterval(function () {
-        if (!document.hidden) loadMenu();
+        if (!document.hidden) { loadMenu(); loadBeerRanking(); }
       }, MENU_REFRESH_INTERVAL);
       setInterval(function () {
         if (!document.hidden) loadEventArt();
@@ -2049,6 +2165,7 @@
         if (!document.hidden) {
           loadMenu();
           loadEventArt();
+          loadBeerRanking();
           startEventSlideshow();
         } else {
           clearTimeout(eventSlideshowTimer);
@@ -2062,11 +2179,13 @@
       window.addEventListener('focus', function () {
         loadMenu();
         loadEventArt();
+        loadBeerRanking();
       });
       window.addEventListener('online', function () {
         failedEventMediaAt.clear();
         loadMenu();
         loadEventArt();
+        loadBeerRanking();
       });
     })();
   </script>

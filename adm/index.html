@@ -18016,6 +18016,27 @@
       box-shadow: 0 8px 20px rgba(22, 49, 62, .05);
     }
 
+    .bar-beer-ranking-card {
+      border-color: #e5c784;
+      background: linear-gradient(120deg, #fff9e9, #ffffff 70%);
+    }
+
+    .bar-beer-ranking-card details { border-top: 1px solid #eadbb9; padding-top: 12px; }
+    .bar-beer-ranking-card summary { cursor: pointer; font-weight: 800; color: #68430c; }
+    .bar-beer-ranking-products { display: grid; gap: 8px; margin-top: 12px; }
+    .bar-beer-ranking-product { display: grid; grid-template-columns: minmax(0, 1fr) 125px auto; align-items: center; gap: 10px; padding: 8px 0; border-top: 1px solid #eee5d4; }
+    .bar-beer-ranking-product strong, .bar-beer-ranking-product small { display: block; }
+    .bar-beer-ranking-product small { color: var(--muted); margin-top: 4px; }
+    .bar-beer-ranking-product label { display: flex; align-items: center; gap: 6px; }
+    .bar-beer-ranking-product input { min-width: 0; width: 100%; min-height: 40px; }
+    .bar-beer-ranking-product button { min-height: 40px; }
+    .bar-beer-ranking-note { margin: 10px 0 0; font-size: 12px; color: var(--muted); }
+    @media (max-width: 480px) {
+      .bar-beer-ranking-product { grid-template-columns: minmax(0, 1fr) auto; }
+      .bar-beer-ranking-product > div { grid-column: 1 / -1; }
+      .bar-beer-ranking-product label { max-width: 150px; }
+    }
+
     .bar-tv-slideshow-head {
       display: flex;
       align-items: center;
@@ -23988,6 +24009,26 @@
                   <a class="primary-btn bar-menu-preview-btn bar-menu-mobile-btn" href="/menu" target="_blank" rel="noopener" data-bar-menu-preview><svg aria-hidden="true"><use href="#bar-icon-screen"></use></svg><span>Cardápio TV</span></a>
                 </div>
               </div>
+
+              <section class="bar-tv-event-art-card bar-beer-ranking-card" aria-labelledby="barBeerRankingTitle">
+                <div class="bar-tv-slideshow-head">
+                  <div class="bar-tv-event-art-copy">
+                    <h3 id="barBeerRankingTitle">🍺 BEER SCORE</h3>
+                    <p>TV vertical · Top 3 em destaque · Volume lançado nas comandas. Zera à meia-noite, no horário de Brasília.</p>
+                    <small id="barBeerRankingStatus" role="status">Desativado na TV</small>
+                  </div>
+                  <div class="bar-tv-event-art-actions">
+                    <label class="bar-tv-event-art-toggle"><input id="barBeerRankingEnabled" type="checkbox" />Mostrar na TV</label>
+                    <label class="bar-tv-duration-field" for="barBeerRankingDuration">Tempo <input id="barBeerRankingDuration" type="number" min="5" max="300" step="1" value="20" /> segundos</label>
+                    <a href="/menu/?ranking=1&amp;layout=vertical" target="_blank" rel="noopener" data-bar-menu-preview>Abrir BEER SCORE ↗</a>
+                  </div>
+                </div>
+                <details>
+                  <summary>Configurar cervejas e volumes <span id="barBeerRankingProductCount"></span></summary>
+                  <p class="bar-beer-ranking-note">Informe os ml de uma unidade. Campo vazio deixa o produto fora do ranking. Lançamentos cancelados não contam.</p>
+                  <div class="bar-beer-ranking-products" id="barBeerRankingProducts"></div>
+                </details>
+              </section>
 
               <section class="bar-tv-event-art-card" aria-labelledby="barTvEventArtTitle">
                 <div class="bar-tv-slideshow-head">
@@ -34697,6 +34738,7 @@ const colors = tournamentArtPalette({
         menuVisible: row.menu_tv_visible !== false,
         menuFeatured: row.menu_featured === true,
         menuSortOrder: Number.isFinite(Number(row.menu_sort_order)) ? Number(row.menu_sort_order) : 1000,
+        beerVolumeMl: Number(row.beer_volume_ml) > 0 ? Number(row.beer_volume_ml) : null,
         notes: row.notes || '',
         created: row.created_at || ''
       };
@@ -34759,6 +34801,9 @@ const colors = tournamentArtPalette({
         active: Boolean(row && row.active),
         transitionUrl: row && row.transition_url || '',
         transitionActive: Boolean(row && row.transition_active && row.transition_url),
+        beerRankingAvailable: Boolean(row && Object.prototype.hasOwnProperty.call(row, 'beer_ranking_enabled')),
+        beerRankingEnabled: Boolean(row && row.beer_ranking_enabled),
+        beerRankingDurationSeconds: Math.min(300, Math.max(5, Number(row && row.beer_ranking_duration_seconds || 20))),
         menuDurationSeconds: Math.min(300, Math.max(3, Number(row && row.menu_duration_seconds || 10))),
         slides: (rawSlides.length ? rawSlides : fallbackSlides).slice(0, 5).map(function (slide) {
           const mediaUrl = String(slide && (slide.media_url || slide.image_url) || '');
@@ -40812,7 +40857,121 @@ const colors = tournamentArtPalette({
       });
     }
 
+    function barBeerRankingProducts() {
+      return opsData.barProducts.filter(function (product) {
+        return product.beerVolumeMl > 0 || barProductCategoryKey(product.category) === 'beer';
+      }).sort(function (a, b) { return a.name.localeCompare(b.name, 'pt-BR'); });
+    }
+
+    function renderBarBeerRankingSettings() {
+      const list = $('barBeerRankingProducts');
+      if (!list) return;
+      const art = opsData.barTvEventArt || {};
+      const available = isAdminDemoMode() || art.beerRankingAvailable;
+      const products = barBeerRankingProducts();
+      const configured = products.filter(function (product) { return product.beerVolumeMl > 0; });
+      $('barBeerRankingEnabled').checked = Boolean(art.beerRankingEnabled);
+      $('barBeerRankingEnabled').disabled = !available || barBeerRankingSaving;
+      $('barBeerRankingDuration').disabled = !available || barBeerRankingSaving;
+      if (document.activeElement !== $('barBeerRankingDuration')) $('barBeerRankingDuration').value = String(art.beerRankingDurationSeconds || 20);
+      $('barBeerRankingStatus').textContent = !available
+        ? 'Configuração indisponível. Atualize os dados do bar.'
+        : (art.beerRankingEnabled ? 'Ativo na sequência da TV' : 'Desativado na TV') + (configured.length ? ' · ' + configured.length + ' cerveja(s) configurada(s)' : ' · Informe os volumes para começar');
+      $('barBeerRankingProductCount').textContent = '(' + configured.length + '/' + products.length + ')';
+      if (list.contains(document.activeElement) || barBeerVolumeSaving) return;
+      list.innerHTML = products.map(function (product) {
+        const id = escapeHtml(product.id);
+        return '<div class="bar-beer-ranking-product" data-beer-product="' + id + '"><div><strong>' + escapeHtml(product.name) + '</strong><small>' +
+          (product.beerVolumeMl > 0 ? escapeHtml(product.beerVolumeMl) + ' ml por unidade' : 'Fora do ranking') + (product.active ? '' : ' · Produto inativo') + '</small></div>' +
+          '<label><input type="number" min="1" max="10000" step="1" inputmode="numeric" placeholder="Fora" value="' + (product.beerVolumeMl || '') + '" data-beer-volume="' + id + '" aria-label="Volume em ml de ' + escapeHtml(product.name) + '"' + (available ? '' : ' disabled') + ' /> ml</label>' +
+          '<button type="button" data-beer-volume-save="' + id + '"' + (available ? '' : ' disabled') + '>Salvar</button></div>';
+      }).join('') || '<p class="bar-beer-ranking-note">Cadastre os produtos na categoria Cervejas ou Chopp para configurar os volumes.</p>';
+    }
+
+    let barBeerRankingSaving = false;
+    let barBeerVolumeSaving = false;
+
+    async function saveBarBeerRankingSettings(changes) {
+      if (barBeerRankingSaving) return;
+      barBeerRankingSaving = true;
+      try {
+        requireAdminSession();
+        if (!isAdminDemoMode() && !barCanPersist()) throw new Error('Atualize os dados do bar antes de salvar.');
+        const payload = { updated_at: new Date().toISOString(), updated_by: adminProfile && adminProfile.id || null };
+        if (Object.prototype.hasOwnProperty.call(changes, 'enabled')) payload.beer_ranking_enabled = Boolean(changes.enabled);
+        if (Object.prototype.hasOwnProperty.call(changes, 'duration')) {
+          const duration = Number(changes.duration);
+          if (!Number.isInteger(duration) || duration < 5 || duration > 300) throw new Error('Informe um tempo entre 5 e 300 segundos.');
+          payload.beer_ranking_duration_seconds = duration;
+        }
+        $('barBeerRankingEnabled').disabled = true;
+        $('barBeerRankingDuration').disabled = true;
+        if (barCanPersist()) {
+          const saved = await supabaseRest('bar_tv_event_art?id=eq.true', { method: 'PATCH', body: payload, prefer: 'return=representation' });
+          const row = Array.isArray(saved) ? saved[0] : saved;
+          if (!row) throw new Error('Não foi possível salvar o ranking. Confira seu acesso ao Cardápio TV.');
+          opsData.barTvEventArt = mapBarTvEventArtRow(row);
+          broadcastAppChange('bar_tv_event_art');
+        } else {
+          if ('enabled' in changes) opsData.barTvEventArt.beerRankingEnabled = Boolean(changes.enabled);
+          if ('duration' in changes) opsData.barTvEventArt.beerRankingDurationSeconds = Number(changes.duration);
+        }
+        toast('Ranking atualizado.');
+      } catch (error) {
+        reportActionError(error);
+      } finally {
+        barBeerRankingSaving = false;
+        renderBarBeerRankingSettings();
+      }
+    }
+
+    async function saveBarBeerVolume(id) {
+      if (barBeerVolumeSaving) return;
+      const product = barProductById(id);
+      const row = Array.from($('barBeerRankingProducts').querySelectorAll('[data-beer-product]')).find(function (element) { return element.dataset.beerProduct === id; });
+      if (!product || !row) return;
+      const input = row.querySelector('[data-beer-volume]');
+      const button = row.querySelector('[data-beer-volume-save]');
+      const raw = input.value.trim();
+      const volume = raw ? Number(raw) : null;
+      if (volume !== null && (!Number.isInteger(volume) || volume < 1 || volume > 10000)) {
+        input.setCustomValidity('Informe os ml de uma unidade, entre 1 e 10.000, ou deixe vazio.');
+        input.reportValidity();
+        return;
+      }
+      barBeerVolumeSaving = true;
+      button.disabled = true;
+      button.textContent = 'Salvando…';
+      input.disabled = true;
+      try {
+        requireAdminSession();
+        if (!isAdminDemoMode() && !barCanPersist(product.id)) throw new Error('Atualize os dados do bar antes de salvar.');
+        if (barCanPersist(product.id)) {
+          const saved = await supabaseRest('bar_products?id=eq.' + encodeURIComponent(product.id), {
+            method: 'PATCH', body: { beer_volume_ml: volume, updated_at: new Date().toISOString() }, prefer: 'return=representation'
+          });
+          const savedRow = Array.isArray(saved) ? saved[0] : saved;
+          if (!savedRow) throw new Error('Não foi possível salvar o volume. Confira seu acesso aos produtos.');
+          Object.assign(product, mapBarProductRow(savedRow));
+          broadcastAppChange('bar_products');
+        } else {
+          product.beerVolumeMl = volume;
+        }
+        toast(volume ? 'Volume da cerveja atualizado.' : 'Produto retirado do ranking.');
+      } catch (error) {
+        reportActionError(error);
+      } finally {
+        barBeerVolumeSaving = false;
+        button.disabled = false;
+        button.textContent = 'Salvar';
+        input.disabled = false;
+        button.blur();
+        renderBarBeerRankingSettings();
+      }
+    }
+
     function renderBarTvEventArt() {
+      renderBarBeerRankingSettings();
       const list = $('barTvEventArtList');
       if (!list) return;
       const art = opsData.barTvEventArt || mapBarTvEventArtRow(null);
@@ -53519,6 +53678,19 @@ const colors = tournamentArtPalette({
       });
       $('barTvEventArtPickBtn').addEventListener('click', function () {
         $('barTvEventArtFile').click();
+      });
+      $('barBeerRankingEnabled').addEventListener('change', function () {
+        saveBarBeerRankingSettings({ enabled: this.checked });
+      });
+      $('barBeerRankingDuration').addEventListener('change', function () {
+        saveBarBeerRankingSettings({ duration: this.value });
+      });
+      $('barBeerRankingProducts').addEventListener('input', function (event) {
+        if (event.target.matches('[data-beer-volume]')) event.target.setCustomValidity('');
+      });
+      $('barBeerRankingProducts').addEventListener('click', function (event) {
+        const button = event.target.closest('[data-beer-volume-save]');
+        if (button) saveBarBeerVolume(button.dataset.beerVolumeSave);
       });
       document.querySelectorAll('[data-bar-menu-preview]').forEach(function (link) {
         link.addEventListener('click', openBarMenuPreview);
