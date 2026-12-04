@@ -65,3 +65,25 @@ Aplicar exclusivamente `20261204124003_lagercup_private_captain_rounds.sql` apó
 O contrato SQL foi executado integralmente em PGlite descartável com papéis reais `anon`/`authenticated`, dois capitães, um organizador sem equipe e um usuário sem permissão. Foram cobertos os 12 jogos, isolamento das respostas, trava após envio, ordem por quadra, avanço entre rodadas, concorrência, tie-break, 12–12, desempate, correção de resultado, título antecipado e auditoria.
 
 A conferência Chromium com banco local sintético testou duas sessões de capitães e público, envio parcial, revelação conjunta, anúncio/resposta da rodada seguinte e layout de 390px. A saída e troca de conta foram testadas com uma resposta privada atrasada da sessão anterior: o estado antigo não voltou à tela. Os testes de modelo também cobrem atualização de revisão preservando escolhas locais elegíveis, sem envio automático.
+
+## Escalar na página e sortear substituições — 04/12/2026
+
+Esta entrega substitui o vínculo obrigatório de capitão pelo envio fechado no modo organização: a mesma sessão pode usar **Escalar Ressaca** e **Escalar Cachaça**. Os nomes enviados permanecem ocultos inclusive para a conta que enviou. Não há rascunho compartilhado reabrível; os confrontos completos só aparecem após as duas equipes confirmarem e a organização revelar. A regra de vencedor por quadra a partir da segunda rodada permanece.
+
+O seletor normal omite atletas já utilizados na janela ou retirados. A troca excepcional por lesão/desistência passa a existir em jogos revelados, agendados ou ao vivo, preservando o placar. A organização identifica quem sai e registra o motivo; o servidor sorteia alguém da mesma equipe/categoria, sem oferecer escolha manual do substituto. Quem está em quadra, indisponível, na própria dupla ou reservado em outro confronto futuro fica fora. Quem já jogou pode participar da exceção. Cada sorteio é efetivado uma única vez, com auditoria.
+
+O sorteio de uma vaga por déficit durante a escalação é autorizado apenas quando há insuficiência comprovada de atletas normais. A confirmação permanece atômica e fechada quando necessário; esse recurso permite terminar a disputa após uma retirada sem liberar livre repetição.
+
+### Base e alvo
+
+Base Git `58f9af1fb6252ad94fe12f77642d59897957224e`, versão anterior `2026-12-04.0400`. Projeto Supabase `lkqtgptebkgfwguykxhv`, edição `lagercup-2026`. No preflight: revisão 5, protocolo 2, nenhum jogo ao vivo e nenhuma escalação confirmada. Rascunhos parciais antigos devem ser preservados, sem leitura pela nova sessão compartilhada.
+
+A migration anterior `20261204124003_lagercup_private_captain_rounds.sql` foi aplicada como `20261204125257_lagercup_private_captain_rounds`. Os corpos das seis funções principais (`action`, `admin_snapshot`, `view`, `validate_lineup`, `round_ready`, `normalize_rounds`) foram comparados ao banco e coincidem após normalização de espaços. A nova migration é `20261204130602_lagercup_shared_lineups_and_draws.sql`, aplicada isoladamente após revisão e CI. Não reaplicar a cadeia histórica.
+
+Nenhuma alteração em finanças, Asaas, notificações, contas administrativas ou Edge Functions. As tabelas privadas continuam fechadas e o histórico anterior permanece preservado.
+
+### Validação do fluxo compartilhado
+
+`pnpm run verify` aprovado, incluindo 22 testes do modelo/interface e 151 testes de Edge Functions. A conferência Chromium com PGlite descartável percorreu botão público, login/PIN, retorno à equipe solicitada, envio de ambas na mesma sessão, nomes fechados após envio, revelação, sorteio em jogo ao vivo e manutenção do placar. O layout de 390px não apresentou transbordamento.
+
+A simulação independente concluiu os 12 jogos e o desempate após uma lesão na primeira rodada que sorteou um atleta ainda não utilizado. As vagas posteriores sem atletas suficientes foram completadas por sorteio auditado; a repetição manual e a tentativa de refazer o sorteio foram recusadas. O teste de atualização preservou rascunhos anteriores e não voltou a expô-los a um antigo capitão. Todas essas escritas ocorreram exclusivamente no banco local sintético.

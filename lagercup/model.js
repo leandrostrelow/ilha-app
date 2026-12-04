@@ -38,17 +38,19 @@ export function courtMatch(snapshot, court) {
 export function publicSnapshot(snapshot) {
   const projected = { ...snapshot, windows: (snapshot.windows || []).map(({ lineups, ...windowState }) => windowState) };
   delete projected.audit;
+  delete projected.draw_history;
   delete projected.captain_team_id;
   return projected;
 }
 
 export function playerProgress(snapshot, id) {
-  const matches = (snapshot?.matches || []).filter((match) => TEAM_IDS.some((team) => (match.players?.[team] || []).includes(id)));
+  const matches = (snapshot?.matches || []).filter((match) => TEAM_IDS.some((team) => [...(match.players?.[team] || []), ...(match.participated_players?.[team] || [])].includes(id)));
   const completed = matches.filter((match) => match.status === 'finished').length;
+  if (playerWithdrawn(snapshot, snapshot.players?.find((player) => player.id === id))) return { label: 'Retirado do torneio', status: 'withdrawn', completed };
   const deciderLive = snapshot.decider?.enabled && snapshot.decider.status === 'live' && TEAM_IDS.some((team) => (snapshot.decider.players?.[team] || []).includes(id));
   if (deciderLive) return { label: 'No desempate · 2/2', status: 'live', completed };
-  if (matches.some((match) => match.status === 'live')) return { label: 'Em quadra', status: 'live', completed };
-  if (completed === 2) return { label: '2/2 jogos', status: 'finished', completed };
+  if (matches.some((match) => match.status === 'live' && TEAM_IDS.some((team) => (match.players?.[team] || []).includes(id)))) return { label: 'Em quadra', status: 'live', completed };
+  if (completed >= 2) return { label: `${completed} jogos`, status: 'finished', completed };
   if (completed) return { label: `${completed}/2 jogos`, status: 'played', completed };
   if (matches.some((match) => match.status === 'scheduled')) return { label: 'Escalado', status: 'scheduled', completed };
   return { label: 'Aguardando', status: 'waiting', completed };
@@ -69,6 +71,7 @@ export function validateLineup(snapshot, teamId, windowNumber, pairs, complete =
       if (!id) { if (complete) return 'Complete todas as duplas antes de revelar.'; continue; }
       const player = snapshot.players.find((candidate) => candidate.id === id);
       if (!player || player.team_id !== teamId || player.category !== categories[row][side]) return 'Selecione um atleta da equipe e categoria indicadas.';
+      if (playerWithdrawn(snapshot, player)) return 'Este atleta foi retirado do torneio e não pode ser escalado.';
       if (used.has(id)) return 'Cada atleta só pode aparecer uma vez nesta janela.';
       used.add(id);
     }
@@ -103,16 +106,28 @@ export function roundPairs(snapshot, teamId, round, windowNumber = 2) {
   return [pairs[start] || [null, null], pairs[start + 1] || [null, null]];
 }
 
+export function playerWithdrawn(snapshot, player) {
+  return Boolean(player?.unavailable || player?.unavailable_at || player?.withdrawn || player?.withdrawn_at || (snapshot.withdrawn_players || []).some((value) => (typeof value === 'string' ? value : value.player_id) === player?.id));
+}
+
 export function roundUsedPlayers(snapshot, teamId, round, windowNumber = 2) {
   const win = Number(windowNumber), offset = (win - 1) * 6;
   const earlierMatches = (snapshot.matches || []).filter((match) => match.window === win && Math.ceil((match.number - offset) / 2) < Number(round));
-  return new Set(earlierMatches.flatMap((match) => match.players?.[teamId] || []));
+  return new Set(earlierMatches.flatMap((match) => [...(match.players?.[teamId] || []), ...(match.participated_players?.[teamId] || [])]).filter(Boolean));
+}
+
+export function availableLineupPlayers(snapshot, teamId, category, windowNumber, round, pairs = [], selected = null) {
+  const used = Number(windowNumber) === 3 ? new Set() : roundUsedPlayers(snapshot, teamId, round, windowNumber);
+  const active = [...(snapshot.matches || []), snapshot.decider].filter((match) => match?.status === 'live').flatMap((match) => TEAM_IDS.flatMap((team) => match.players?.[team] || []));
+  const chosen = new Set(pairs.flat().filter((id) => id && id !== selected));
+  const announced = Number(windowNumber) === 3 ? [] : roundPairs(snapshot, teamId, round, windowNumber).flat().filter(Boolean);
+  return snapshot.players.filter((player) => player.team_id === teamId && player.category === category && !playerWithdrawn(snapshot, player) && !used.has(player.id) && !active.includes(player.id) && !announced.includes(player.id) && !chosen.has(player.id));
 }
 
 export function courtLineupState(snapshot, teamId, windowNumber, round, court) {
   const progress = roundState(snapshot, round, windowNumber);
   const index = Number(court) - 1;
-  const own = TEAM_IDS.includes(teamId) && snapshot.captain_team_id === teamId;
+  const own = TEAM_IDS.includes(teamId) && (snapshot.lineup_mode === 'shared_sealed' || snapshot.captain_team_id === teamId);
   const submitted = progress.submitted[teamId]?.[index] === true;
   const firstTeam = progress.firstTeams[index];
   const waiting = Number(round) > 1 && ( !TEAM_IDS.includes(firstTeam) || firstTeam !== teamId && progress.submitted[firstTeam]?.[index] !== true );
@@ -124,14 +139,23 @@ export function validateRoundLineup(snapshot, teamId, round, pairs, complete = f
   if (court !== null && ![1, 2].includes(Number(court))) return 'Quadra inválida.';
   const categories = roundCategories(windowNumber);
   const used = roundUsedPlayers(snapshot, teamId, round, windowNumber);
+  const draws = { A: 0, B: 0 };
+  const shortage = snapshot.windows?.find((item) => item.number === Number(windowNumber))?.lineup_shortage?.[teamId] || {};
   for (let row = 0; row < pairs.length; row += 1) {
     const pair = pairs[row];
     if (!Array.isArray(pair) || pair.length !== 2) return 'Cada dupla precisa de dois atletas.';
     for (let side = 0; side < 2; side += 1) {
       const id = pair[side];
       if (!id) { if (complete && (court === null || row === Number(court) - 1)) return 'Complete a escalação antes de enviar.'; continue; }
+      if (id === '__draw__') {
+        const category = categories[row][side];
+        draws[category] += 1;
+        if (draws[category] > Number(shortage[category] || 0)) return 'O sorteio só pode preencher as vagas sem atletas disponíveis desta categoria.';
+        continue;
+      }
       const player = snapshot.players.find((candidate) => candidate.id === id);
       if (!player || player.team_id !== teamId || player.category !== categories[row][side]) return 'Selecione um atleta da equipe e categoria indicadas.';
+      if (playerWithdrawn(snapshot, player)) return 'Este atleta foi retirado do torneio e não pode ser escalado.';
       if (used.has(id)) return 'Cada atleta só pode aparecer uma vez nesta janela.';
       used.add(id);
     }
@@ -141,7 +165,9 @@ export function validateRoundLineup(snapshot, teamId, round, pairs, complete = f
 
 export function canPreserveLineupDraft(previous, fresh, params, pairs) {
   const team = params.team, win = Number(params.window), round = Number(params.round), court = Number(params.court) || null;
-  if (!TEAM_IDS.includes(team) || previous.captain_team_id !== team || fresh.captain_team_id !== team) return false;
+  if (!TEAM_IDS.includes(team)) return false;
+  const shared = previous.lineup_mode === 'shared_sealed' && fresh.lineup_mode === 'shared_sealed';
+  if (!shared && (previous.captain_team_id !== team || fresh.captain_team_id !== team)) return false;
   const roundMode = [1, 2].includes(win);
   const rows = roundMode && round > 1 ? [court - 1] : roundMode ? [0, 1] : [0];
   const beforeWindow = previous.windows?.find((item) => item.number === win);
