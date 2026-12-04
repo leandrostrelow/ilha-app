@@ -73,3 +73,32 @@ test('ciclo preserva cardápio entre imagem, vídeo e ranking; desligar remove a
   sandbox.showNextEventSlideshowItem();
   assert.deepEqual(seen, ['menu']);
 });
+
+test('saída do slide avança a próxima página mesmo com duração curta e preserva top 3', async () => {
+  const html = await readFile(new URL('../menu/index.html', import.meta.url), 'utf8');
+  const start = html.indexOf('      function resetEventArtMedia(');
+  const source = html.slice(start, html.indexOf('\n      }', start) + 8);
+  const frame = { hidden: false };
+  const media = { classList: { add() {} }, removeAttribute() {}, pause() {}, load() {} };
+  const data = ranking.normalize(payload(Array.from({ length: 20 }, (_, i) => ({ rank: i + 1, display_name: 'Pessoa ' + (i + 1), total_ml: 10000 - i * 350 }))), day);
+  const sandbox = vm.createContext({
+    clearInterval() {}, beerRankingPageTimer: 0, beerRankingPage: 0, currentBeerRanking: data,
+    RANKING_ONLY_VIEW: false, IlhaBeerRanking: ranking,
+    document: { getElementById: id => id === 'menuBeerRanking' ? frame : media }
+  });
+  vm.runInContext(source, sandbox);
+  sandbox.resetEventArtMedia();
+  assert.equal(sandbox.beerRankingPage, 1);
+  assert.equal(frame.hidden, true);
+  assert.match(ranking.render(data, sandbox.beerRankingPage), /Pessoa 10/);
+  assert.match(ranking.render(data, sandbox.beerRankingPage), /Pessoa 1</);
+  frame.hidden = false;
+  sandbox.resetEventArtMedia();
+  assert.equal(sandbox.beerRankingPage, 2);
+  assert.match(ranking.render(data, sandbox.beerRankingPage), /Pessoa 20/);
+  frame.hidden = false;
+  sandbox.resetEventArtMedia();
+  assert.equal(sandbox.beerRankingPage, 0);
+  sandbox.resetEventArtMedia();
+  assert.equal(sandbox.beerRankingPage, 0, 'um slide já oculto não avança de novo');
+});
