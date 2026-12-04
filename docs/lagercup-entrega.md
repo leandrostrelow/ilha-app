@@ -45,3 +45,23 @@ O preflight desta atualização encontrou a edição na revisão 1, placar 0–0
 ### Validação da atualização
 
 `pnpm run verify` aprovado. Testes independentes em PGlite descartável cobriram 22 cenários de rodadas, sigilo, auditoria, reabertura e migração protegida. Os 11 testes de modelo e a revisão de respostas assíncronas após sair da organização passaram. No navegador, a seleção de duas duplas por equipe foi salva e revelada conjuntamente, mantendo as próximas rodadas bloqueadas. Full HD e 4K exibiram os 24 nomes, duas logos e duas quadras sem rolagem; 390px não apresentou estouro horizontal. Todas as escritas de teste usaram banco local descartável.
+
+## Escalação sigilosa por capitão — 04/12/2026
+
+Esta atualização substitui o fluxo de escalação descrito acima; o contrato atual está em `docs/lagercup-api.md`.
+
+As duas janelas passam a funcionar em três rodadas. Somente a primeira rodada de cada janela tem duas partidas às cegas. Cada conta de capitão controla sua equipe; rascunho, envio definitivo e revelação são etapas distintas. Nas rodadas seguintes, a vencedora da partida anterior de cada quadra anuncia primeiro e a adversária responde. O anúncio fica visível; a resposta segue protegida até a publicação conjunta dos confrontos.
+
+O acesso de organização sem vínculo não dá leitura das escolhas privadas. O vínculo de capitão usa a identidade autenticada no servidor e é configurado separadamente, sem incluir contas reais no código. A tela tem saída e troca de conta para computador compartilhado. Regras, prontidão, ordem de escolha, repetição de atletas, permissões e revisão concorrente são conferidas no servidor.
+
+### Preflight do alvo
+
+Projeto Supabase `lkqtgptebkgfwguykxhv`, edição `lagercup-2026`. Consulta de 04/12 encontrou revisão 4, data 05/12/2026, nenhum jogo iniciado ou revelado e 12 confrontos aguardando escalação. Os 16 corpos de funções Lager Cup em produção coincidem com a base versionada após normalização de espaços. O histórico remoto completo foi consultado; as três migrations anteriores estão registradas como `20261202152305`, `20261202170109` e `20261202175332`.
+
+Aplicar exclusivamente `20261204124003_lagercup_private_captain_rounds.sql` após revisão e CI. A adaptação preserva nomes, resultados, escolhas existentes e auditoria; não reenvia a cadeia antiga. Provisionar os dois vínculos de capitão com contas administrativas previamente conferidas. Banco e site são implantados e verificados em etapas separadas. Nenhum teste de escrita usa a edição real.
+
+### Validação da escalação por capitão
+
+O contrato SQL foi executado integralmente em PGlite descartável com papéis reais `anon`/`authenticated`, dois capitães, um organizador sem equipe e um usuário sem permissão. Foram cobertos os 12 jogos, isolamento das respostas, trava após envio, ordem por quadra, avanço entre rodadas, concorrência, tie-break, 12–12, desempate, correção de resultado, título antecipado e auditoria.
+
+A conferência Chromium com banco local sintético testou duas sessões de capitães e público, envio parcial, revelação conjunta, anúncio/resposta da rodada seguinte e layout de 390px. A saída e troca de conta foram testadas com uma resposta privada atrasada da sessão anterior: o estado antigo não voltou à tela. Os testes de modelo também cobrem atualização de revisão preservando escolhas locais elegíveis, sem envio automático.
