@@ -1,10 +1,12 @@
 (function (root) {
   'use strict';
   const ZONE = 'America/Sao_Paulo';
-  const ENDPOINT = 'https://api.met.no/weatherapi/locationforecast/2.0/compact?lat=-19.54&lon=-40.63';
-  const CACHE_KEY = 'ilha-tv-colatina-weather-v1';
+  const ENDPOINT = '/api/bar-weather';
+  const CACHE_KEY = 'ilha-tv-colatina-weather-v2';
+  const LEGACY_CACHE_KEY = 'ilha-tv-colatina-weather-v1';
   const HOUR = 3600000;
-  const MIN_REFRESH = 3 * HOUR; // MET's minimum interval for locations outside the Nordic region.
+  const MIN_REFRESH = 3 * HOUR;
+  const ERROR_RETRY = 60000; // This retries our cached endpoint, never the weather provider directly.
   const escape = value => String(value).replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char]));
 
   function clock(now) {
@@ -53,7 +55,9 @@
     const date = now || new Date();
     const weather = snapshot && snapshot.weather;
     const source = '<span class="beer-weather-source"><a href="https://www.met.no/en" target="_blank" rel="noopener noreferrer" title="Previsão de modelo, traduzida para português">MET Norway</a> · <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener noreferrer">CC BY 4.0</a></span>';
-    return '<div class="beer-ranking-date-row"><span data-beer-date>' + escape(date.toLocaleDateString('pt-BR', { timeZone: ZONE, day: '2-digit', month: 'long' })) + '</span><time data-beer-clock datetime="' + date.toISOString() + '">' + clock(date) + '</time></div>' +
+    const calendar = '<svg class="beer-date-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M7 3v4m10-4v4M3 10h18m-13 5h2m4 0h2"/></svg>';
+    const dial = '<svg class="beer-clock-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>';
+    return '<div class="beer-ranking-date-row"><span class="beer-ranking-date">' + calendar + '<span data-beer-date>' + escape(date.toLocaleDateString('pt-BR', { timeZone: ZONE, day: '2-digit', month: 'long' })) + '</span></span><time data-beer-clock datetime="' + date.toISOString() + '">' + dial + '<span>' + clock(date) + '</span></time></div>' +
       '<div class="beer-ranking-weather' + (weather ? '' : ' beer-weather-unavailable') + '" data-beer-weather>' + (weather
         ? '<span class="beer-weather-icon">' + icon(weather.icon) + '</span><strong class="beer-weather-temp" title="Temperatura prevista em graus Celsius">' + weather.temperature + '°</strong><div class="beer-weather-details"><b>Colatina · previsão</b><span>Próximas ' + weather.hours + 'h: ' + escape(weather.condition) + '</span></div>' + source
         : '<div class="beer-weather-details"><b>Colatina</b><span>' + (snapshot && snapshot.loading ? 'Consultando o clima…' : 'Clima indisponível') + '</span></div>') + '</div>';
@@ -71,38 +75,49 @@
       if (saved && Number.isFinite(saved.fetchedAt) && saved.fetchedAt <= now() && now() - saved.fetchedAt < 24 * HOUR && Number.isFinite(saved.nextRequest)) {
         cached = saved.payload;
         nextRequest = saved.nextRequest;
+      } else {
+        // The first version persisted a three-hour lock even for failed requests.
+        // Preserve useful forecasts while discarding those empty failure locks.
+        const legacy = JSON.parse(storage && storage.getItem(LEGACY_CACHE_KEY) || 'null');
+        if (legacy && forecastAt(legacy.payload, new Date(now())) && Number.isFinite(legacy.fetchedAt) && legacy.fetchedAt <= now() && Number.isFinite(legacy.nextRequest)) {
+          cached = legacy.payload;
+          nextRequest = legacy.nextRequest;
+        }
       }
     } catch (_) {}
+    function save() {
+      try { if (storage) storage.setItem(CACHE_KEY, JSON.stringify({ payload: cached, fetchedAt: now(), nextRequest })); } catch (_) {}
+    }
     function snapshot(date) {
       return { weather: forecastAt(cached, date || new Date(now())), loading: inFlight };
     }
     async function refresh() {
       if (inFlight || now() < nextRequest) return;
       inFlight = true;
-      nextRequest = now() + MIN_REFRESH;
-      try { if (storage) storage.setItem(CACHE_KEY, JSON.stringify({ payload: cached, fetchedAt: now(), nextRequest })); } catch (_) {}
+      nextRequest = now() + ERROR_RETRY;
       const abort = new AbortController();
-      const timeout = setTimeout(() => abort.abort(), 10000);
+      const timeout = setTimeout(() => abort.abort(), 15000);
       try {
-        // A simple CORS GET identifies this low-volume browser client through Origin.
+        // The same-origin endpoint identifies itself and caches upstream requests centrally.
         const response = await fetcher(ENDPOINT, { signal: abort.signal, credentials: 'omit' });
         if (!response.ok) {
           const retry = response.headers.get('Retry-After');
           const retryAt = /^\d+$/.test(retry || '') ? now() + Number(retry) * 1000 : Date.parse(retry);
           if (Number.isFinite(retryAt)) nextRequest = Math.max(nextRequest, retryAt);
-          try { if (storage) storage.setItem(CACHE_KEY, JSON.stringify({ payload: cached, fetchedAt: now(), nextRequest })); } catch (_) {}
           throw new Error('Weather unavailable');
         }
         const payload = await response.json();
         if (!forecastAt(payload, new Date(now()))) throw new Error('Weather data is not current');
         const expires = Date.parse(response.headers.get('Expires'));
         const fetchedAt = now();
-        nextRequest = Math.max(fetchedAt + MIN_REFRESH, Number.isFinite(expires) ? expires : 0) + Math.floor(Math.random() * 60000);
+        // The server can return a still-valid fallback with a shorter expiry
+        // while recovering upstream; do not lock that fallback for three hours.
+        nextRequest = Math.max(fetchedAt + ERROR_RETRY, Number.isFinite(expires) && expires > fetchedAt ? expires : fetchedAt + MIN_REFRESH) + Math.floor(Math.random() * 1000);
         cached = payload;
-        try { if (storage) storage.setItem(CACHE_KEY, JSON.stringify({ payload, fetchedAt, nextRequest })); } catch (_) {}
       } catch (_) {
-        // Keep the minimum request interval even when offline/rate-limited. Expired data is hidden by snapshot().
+        // A transient failure must not disable weather for three hours. Never show expired data.
       } finally {
+        save();
         clearTimeout(timeout);
         inFlight = false;
         if (onChange) onChange();

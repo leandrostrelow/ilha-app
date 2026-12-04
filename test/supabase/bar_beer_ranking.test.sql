@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(32);
+select plan(40);
 
 select set_config('request.jwt.claim.sub', '10000000-0000-4000-8000-000000000001', true);
 select set_config('request.jwt.claim.role', 'authenticated', true);
@@ -84,7 +84,7 @@ select is((select count(*) from beer_ranking_snapshot,jsonb_array_elements(data-
 select is((select (e->>'total_ml')::numeric from beer_ranking_snapshot,jsonb_array_elements(data->'entries') e where e->>'display_name'='Rateio Origem'),600::numeric,'cerveja rateada conta uma vez na origem física');
 select is((select count(*) from beer_ranking_snapshot,jsonb_array_elements(data->'entries') e where e->>'display_name'='Rateio Destino'),0::bigint,'cópia financeira billing_only não duplica cerveja');
 select is((select (e->>'total_ml')::numeric from beer_ranking_snapshot,jsonb_array_elements(data->'entries') e where e->>'display_name'='Fração Exemplo'),175::numeric,'quantidade fracionada conserva ml');
-select is((select count(distinct e->>'rank') from beer_ranking_snapshot,jsonb_array_elements(data->'entries') e where (e->>'total_ml')::numeric=600),1::bigint,'mesmo volume recebe mesma posição');
+select is((select count(distinct e->>'rank') from beer_ranking_snapshot,jsonb_array_elements(data->'entries') e where (e->>'total_ml')::numeric=600),4::bigint,'mesmo volume recebe posições únicas pelo desempate');
 select ok((select not exists(select 1 from jsonb_array_elements(data->'entries') e,jsonb_object_keys(e) k where k not in ('rank','display_name','total_ml')) from beer_ranking_snapshot),'resumo não expõe IDs, telefones, preços nem pagamentos');
 
 update public.bar_products set beer_volume_ml=400 where id='78000000-0000-4000-8000-000000000001';
@@ -96,6 +96,47 @@ select is(public.public_bar_beer_ranking()->'entries','[]'::jsonb,'desativar ocu
 select throws_ok($$update public.bar_products set beer_volume_ml=0 where id='78000000-0000-4000-8000-000000000001'$$,'23514',null,'zero não é volume válido');
 select throws_ok($$update public.bar_products set beer_volume_ml=10001 where id='78000000-0000-4000-8000-000000000001'$$,'23514',null,'volume acima do limite é recusado');
 select throws_ok($$update public.bar_tv_event_art set beer_ranking_duration_seconds=4$$,'23514',null,'duração curta inválida é recusada');
+
+-- Equal volumes are ordered by the final ORIGINAL counted item, not name,
+-- tab opening, first beer, payment time, or later physical split creation.
+insert into public.bar_products(id,name,sku,category,beer_volume_ml) values
+('78000000-0000-4000-8000-000000000005','Cerveja sintética 330','CI-BEER-TIE-330','Cervejas',330);
+insert into public.bar_orders(id,customer_name,status) values
+('79000000-0000-4000-8000-000000000101','Zulu Primeiro','ABERTA'),
+('79000000-0000-4000-8000-000000000102','Alfa Depois','ABERTA'),
+('79000000-0000-4000-8000-000000000103','Empate Z','ABERTA'),
+('79000000-0000-4000-8000-000000000104','Empate A','ABERTA'),
+('79000000-0000-4000-8000-000000000105','Origem do Rateio Tie','ABERTA'),
+('79000000-0000-4000-8000-000000000106','Rateio Antecipado','ABERTA');
+insert into public.bar_order_items(id,order_id,product_id,product_name,quantity,created_at,status)
+select ('7a000000-0000-4000-8000-'||lpad(n::text,12,'0'))::uuid,
+       ('79000000-0000-4000-8000-'||lpad(order_no::text,12,'0'))::uuid,
+       '78000000-0000-4000-8000-000000000005'::uuid,
+       'Cerveja sintética de desempate',qty,d.start_at+delta::interval,status
+from (values
+ (101,101,2::numeric,'2 hours','ENTREGUE'),
+ (102,102,1,'1 hour','ENTREGUE'),
+ (103,102,1,'3 hours','ENTREGUE'),
+ (104,103,2,'5 hours','ENTREGUE'),
+ (105,104,2,'5 hours','ENTREGUE'),
+ (106,105,1,'30 minutes','ENTREGUE'),
+ (107,106,2,'6 hours','ENTREGUE'),
+ (108,101,9,'8 hours','CANCELADO')
+) v(n,order_no,qty,delta,status) cross join beer_test_day d;
+update public.bar_order_items
+   set split_source_item_id='7a000000-0000-4000-8000-000000000106',split_group_id='7b000000-0000-4000-8000-000000000002'
+ where id in ('7a000000-0000-4000-8000-000000000106','7a000000-0000-4000-8000-000000000107');
+update public.bar_tv_event_art set beer_ranking_enabled=true;
+create temporary table beer_tie_snapshot as select public.public_bar_beer_ranking() as data;
+select is((select data->'entries'->0->>'display_name' from beer_tie_snapshot),'Rateio Antecipado','rateio físico usa horário original, não criação posterior da cópia');
+select is((select data->'entries'->1->>'display_name' from beer_tie_snapshot),'Zulu Primeiro','vence quem chegou ao volume antes, mesmo começando depois e com nome posterior');
+select is((select data->'entries'->2->>'display_name' from beer_tie_snapshot),'Alfa Depois','primeiro pedido mais cedo não antecipa o momento de atingir o total');
+select is((select data->'entries'->3->>'display_name' from beer_tie_snapshot),'Empate Z','igualdade de horário usa chave interna estável');
+select is((select data->'entries'->4->>'display_name' from beer_tie_snapshot),'Empate A','último critério garante posição única mesmo no mesmo instante');
+select is((select array_agg((e->>'rank')::integer order by ordinality) from beer_tie_snapshot,jsonb_array_elements(data->'entries') with ordinality as entry(e,ordinality)),
+          (select array_agg(n) from beer_tie_snapshot,generate_series(1,jsonb_array_length(data->'entries')) n),'todas as posições são únicas e consecutivas');
+select is(public.public_bar_beer_ranking()->'entries',(select data->'entries' from beer_tie_snapshot),'consultas repetidas mantêm ordem estável');
+select ok((select not exists(select 1 from jsonb_array_elements(data->'entries') e,jsonb_object_keys(e) k where k not in ('rank','display_name','total_ml')) from beer_tie_snapshot),'desempate não expõe horários, IDs ou chave de identificação');
 
 insert into auth.users(id,email,raw_app_meta_data,raw_user_meta_data) values
 ('7c000000-0000-4000-8000-000000000001','ci-beer-menu@tests.invalid','{"provider":"email"}','{}'),

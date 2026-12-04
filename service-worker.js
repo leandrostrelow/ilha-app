@@ -1,5 +1,5 @@
 const CACHE_PREFIX = 'ilha-play-v';
-const CACHE_NAME = 'ilha-play-v2026-12-04.0410';
+const CACHE_NAME = 'ilha-play-v2026-12-04.0411';
 const CORE_ASSETS = [
   '/',
   '/index.html',
@@ -129,6 +129,11 @@ self.addEventListener('notificationclick', event => {
 self.addEventListener('fetch', event => {
   if (event.request.method !== 'GET' || event.request.headers.has('range')) return;
   const url = new URL(event.request.url);
+  // Weather has its own bounded HTTP/server cache; never pin a forecast in the app cache.
+  if (url.origin === self.location.origin && url.pathname === '/api/bar-weather') {
+    event.respondWith(fetch(event.request));
+    return;
+  }
   const isVersionResource = url.origin === self.location.origin && url.pathname === '/app-version.json';
   if (isVersionResource) {
     event.respondWith(fetch(event.request, { cache: 'no-store' }));
