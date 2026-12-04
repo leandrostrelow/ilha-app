@@ -64,9 +64,8 @@
     };
     const message = states[state] || states.empty;
     const time = data && data.updated_at && Number.isFinite(Date.parse(data.updated_at)) ? new Date(data.updated_at).toLocaleTimeString('pt-BR', { timeZone: 'America/Sao_Paulo', hour: '2-digit', minute: '2-digit' }) : '';
-    return '<div class="beer-ranking-atmosphere" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>' +
-      '<header class="beer-ranking-header"><div class="beer-ranking-brand"><img src="/assets/branding/ilha-bar-logo-light.png" alt="Ilha Bar" /><div class="beer-ranking-local">' + (root.IlhaTvWeather ? root.IlhaTvWeather.renderHeader(options && options.weather, options && options.now) : '<span>' + escape(dateLabel(day)) + '</span>') + '</div></div>' +
-      '<p class="beer-ranking-eyebrow">HOJE NO ILHA</p><h1>BEER <em>SCORE</em></h1><div class="beer-ranking-heading-line"><span class="beer-ranking-live">' + (data ? 'Atualização ao vivo' : state === 'disabled' ? 'Pausado' : 'Conectando') + '</span></div></header>' +
+    return '<header class="beer-ranking-header"><div class="beer-ranking-brand"><img src="/assets/branding/ilha-bar-logo-light.png" alt="Ilha Bar" /><div class="beer-ranking-local">' + (root.IlhaTvWeather ? root.IlhaTvWeather.renderHeader(options && options.weather, options && options.now) : '<span>' + escape(dateLabel(day)) + '</span>') + '</div></div>' +
+      '<p class="beer-ranking-eyebrow">HOJE NO ILHA</p><h1 class="beer-ranking-title"><img src="/menu/assets/beer-score-logo-v1.png" alt="BEER SCORE" width="1536" height="1024" /></h1></header>' +
       '<main class="beer-ranking-main">' + (entries.length ? '<div class="beer-ranking-section-label"><span>Os destaques do dia</span><span>VOLUME</span></div><ol class="beer-ranking-podium">' + top + '</ol>' +
       (rest ? '<div class="beer-ranking-section-label beer-ranking-rest-label"><span>Na sequência</span>' + (pages > 1 ? '<span>' + (currentPage + 1) + ' / ' + pages + '</span>' : '') + '</div><ol class="beer-ranking-list" start="4">' + rest + '</ol>' : '<div class="beer-ranking-small-day" aria-hidden="true"><span>ILHA</span><b>BAR</b></div>') :
       '<div class="beer-ranking-empty"><div class="beer-ranking-empty-podium" aria-hidden="true"><i></i><i></i><i></i></div><h2>' + message[0] + '</h2><p>' + message[1] + '</p></div>') + '</main>' +
