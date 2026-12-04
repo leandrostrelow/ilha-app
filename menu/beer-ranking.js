@@ -37,8 +37,12 @@
 
   function row(entry, index, maximum) {
     const fill = Math.max(2, Math.min(100, entry.total_ml / maximum * 100));
-    return '<li class="beer-ranking-entry' + (index < 3 ? ' beer-ranking-medalist beer-ranking-medalist-' + (index + 1) : '') + '">' +
-      '<span class="beer-ranking-place" aria-label="Posição ' + entry.rank + '">' + entry.rank + '<small>º</small></span>' +
+    const medal = index < 3;
+    const place = medal
+      ? '<span class="beer-ranking-place beer-ranking-medal" role="img" aria-label="Posição ' + entry.rank + '"><svg viewBox="0 0 88 88" aria-hidden="true"><path class="beer-ranking-medal-ribbon" d="M29 52 22 82 40 74 44 84 49 63 56 82 66 78 59 51Z"/><circle class="beer-ranking-medal-disc" cx="44" cy="35" r="27"/><circle class="beer-ranking-medal-ring" cx="44" cy="35" r="22"/><path class="beer-ranking-medal-laurel" d="M17 29C8 43 14 60 29 66M71 29C80 43 74 60 59 66M13 39 7 34M13 48 6 44M17 57 9 55M23 63 16 64M75 39 81 34M75 48 82 44M71 57 79 55M65 63 72 64"/></svg><b>' + entry.rank + '<small>º</small></b></span>'
+      : '<span class="beer-ranking-place" aria-label="Posição ' + entry.rank + '">' + entry.rank + '<small>º</small></span>';
+    return '<li class="beer-ranking-entry' + (medal ? ' beer-ranking-medalist beer-ranking-medalist-' + Math.min(entry.rank, 3) : '') + '">' +
+      place +
       '<div class="beer-ranking-person"><span class="beer-ranking-name" title="' + escape(entry.display_name) + '">' + escape(entry.display_name) + '</span>' +
       '<div class="beer-ranking-track" aria-hidden="true"><span class="beer-ranking-pour" style="width:' + fill.toFixed(2) + '%"><i></i><i></i><i></i></span></div></div>' +
       '<strong class="beer-ranking-volume">' + escape(formatVolume(entry.total_ml)) + '</strong></li>';
@@ -62,10 +66,10 @@
     const time = data && data.updated_at && Number.isFinite(Date.parse(data.updated_at)) ? new Date(data.updated_at).toLocaleTimeString('pt-BR', { timeZone: 'America/Sao_Paulo', hour: '2-digit', minute: '2-digit' }) : '';
     return '<div class="beer-ranking-atmosphere" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div>' +
       '<header class="beer-ranking-header"><div class="beer-ranking-brand"><img src="/assets/branding/ilha-bar-logo-light.png" alt="Ilha Bar" /><span>' + escape(dateLabel(day)) + '</span></div>' +
-      '<p class="beer-ranking-eyebrow">HOJE NO ILHA</p><h1>BEER<br><em>SCORE</em></h1><div class="beer-ranking-heading-line"><span class="beer-ranking-live">' + (data ? 'Atualização ao vivo' : state === 'disabled' ? 'Pausado' : 'Conectando') + '</span><span>Só lançamentos de hoje</span></div></header>' +
+      '<p class="beer-ranking-eyebrow">HOJE NO ILHA</p><h1>BEER <em>SCORE</em></h1><div class="beer-ranking-heading-line"><span class="beer-ranking-live">' + (data ? 'Atualização ao vivo' : state === 'disabled' ? 'Pausado' : 'Conectando') + '</span><span>Só lançamentos de hoje</span></div></header>' +
       '<main class="beer-ranking-main">' + (entries.length ? '<div class="beer-ranking-section-label"><span>Os destaques do dia</span><span>VOLUME</span></div><ol class="beer-ranking-podium">' + top + '</ol>' +
       (rest ? '<div class="beer-ranking-section-label beer-ranking-rest-label"><span>Na sequência</span>' + (pages > 1 ? '<span>' + (currentPage + 1) + ' / ' + pages + '</span>' : '') + '</div><ol class="beer-ranking-list" start="4">' + rest + '</ol>' : '<div class="beer-ranking-small-day" aria-hidden="true"><span>ILHA</span><b>BAR</b></div>') :
-      '<div class="beer-ranking-empty"><div class="beer-ranking-glass" aria-hidden="true"><span></span><i></i><i></i></div><h2>' + message[0] + '</h2><p>' + message[1] + '</p></div>') + '</main>' +
+      '<div class="beer-ranking-empty"><div class="beer-ranking-empty-podium" aria-hidden="true"><i></i><i></i><i></i></div><h2>' + message[0] + '</h2><p>' + message[1] + '</p></div>') + '</main>' +
       '<footer class="beer-ranking-footer"><span>Volumes lançados nas comandas.<br>A contagem recomeça à meia-noite.</span><strong>' + (time ? 'Atualizado<br>' + escape(time) : 'ILHA BAR') + '</strong>' + (options && options.controls ? '<button class="beer-ranking-fullscreen" type="button" data-beer-ranking-fullscreen aria-label="' + (options.fullscreen ? 'Sair da tela cheia' : 'Ativar tela cheia') + '" title="Tela cheia">⛶</button>' : '') + '</footer>';
   }
 
