@@ -23348,6 +23348,11 @@
               <div class="ops-list" id="clientInvoiceList" style="margin-top:12px"></div>
             </details>
           </div>
+          <details class="client-reset-notice" id="clientResetNotice" hidden>
+            <summary>Reiniciar cadastro do Ilha Play</summary>
+            <p>O cadastro voltará a pendente, sem plano, valor ou vencimento definidos. A pessoa entrará com o mesmo e-mail e senha para preencher os dados novamente. Cobranças, pagamentos e históricos serão preservados. O backup poderá ser restaurado por 90 dias.</p>
+            <button class="ghost-btn danger" type="button" id="clientDeleteBtn" hidden>Reiniciar cadastro com backup</button>
+          </details>
           <div class="modal-actions">
             <button class="ghost-btn" type="button" id="clientPasswordRecoveryBtn" data-club-permission="clients.write">Enviar recuperação de senha</button>
             <button class="ghost-btn" type="button" id="clientAreaPreviewBtn">Abrir área do cliente</button>
@@ -36148,7 +36153,7 @@ const colors = tournamentArtPalette({
 
     function applyClientModalAccess() {
       const canWrite = canUseClubPermission('clients.write');
-      const canReset = canManageClientResets();
+      const canReset = canResetClientRegistration(findClientByKey(opsState.selectedClientId));
       [
         'clientEditName', 'clientEditPhone', 'clientEditCpf', 'clientEditBirthDate',
         'clientEditMinor', 'clientEditGuardianOnly', 'clientEditGuardian', 'clientEditGuardianPhone', 'clientEditStatus',
@@ -37075,6 +37080,7 @@ const colors = tournamentArtPalette({
       access.appendChild($('clientPasswordRecoveryBtn'));
       access.appendChild($('clientAreaPreviewBtn'));
       info.appendChild(access);
+      info.appendChild($('clientResetNotice'));
       document.querySelectorAll('[data-client-tab]').forEach(function (button) {
         button.addEventListener('click',function () { selectClientProfileTab(button.dataset.clientTab); });
         button.addEventListener('keydown',function (event) {
@@ -50360,11 +50366,19 @@ const colors = tournamentArtPalette({
       }
     }
 
+    function canResetClientRegistration(client) {
+      return Boolean(client && isUuid(client.id) && canManageClientResets()
+        && canUseClubPermission('clients.write') && !client.familyMemberId
+        && !activeFamilyLinkForClient(client.id)
+        && String(client.id) !== String(adminProfile && adminProfile.id));
+    }
+
     async function deleteClientFromAdmin() {
       requireClubPermission('clients.write');
       if (!canManageClientResets()) throw new Error('Somente um administrador pode zerar cadastros.');
       const client = findClientByKey(opsState.selectedClientId);
       if (!client || !isUuid(client.id)) throw new Error('Aluno inválido para o reset.');
+      if (!canResetClientRegistration(client)) throw new Error('Este cadastro não pode ser reiniciado por esta conta.');
       const reasonInput = window.prompt(
         'Informe o motivo para criar o backup e zerar o Ilha Play de ' + (client.name || client.email || 'este aluno') + ':',
         'Refazer cadastro do Ilha Play.'
@@ -52764,6 +52778,9 @@ const colors = tournamentArtPalette({
         updateMonthlyBillingEnrollment(clientId, enabled, nextMethod, { methodOnly: true });
       });
       $('clientAreaPreviewBtn').addEventListener('click', openClientAreaPreview);
+      $('clientDeleteBtn').addEventListener('click', function () {
+        deleteClientFromAdmin().catch(reportActionError);
+      });
       $('clientPasswordRecoveryBtn').addEventListener('click', function () {
         sendClientPasswordRecovery().catch(reportActionError);
       });
