@@ -1248,7 +1248,7 @@
           <button class="menu-view-btn" type="button" data-menu-theme="light" aria-label="Tema claro" title="Tema claro" aria-pressed="false"><span class="menu-view-icon" aria-hidden="true">☀</span><span class="menu-view-label">Claro</span></button>
           <button class="menu-view-btn" type="button" data-menu-theme="dark" aria-label="Tema escuro" title="Tema escuro" aria-pressed="false"><span class="menu-view-icon" aria-hidden="true">◐</span><span class="menu-view-label">Escuro</span></button>
           <button class="menu-view-btn" type="button" id="menuEventArtBtn" aria-label="Abrir arte do evento" title="Arte do evento" hidden><span class="menu-view-icon" aria-hidden="true">▣</span><span class="menu-view-label">Arte</span></button>
-          <button class="menu-view-btn" type="button" id="menuBeerRankingBtn" aria-label="Abrir ranking de cervejas" title="Ranking de cervejas" hidden><span class="menu-view-icon" aria-hidden="true">♜</span><span class="menu-view-label">Ranking</span></button>
+          <button class="menu-view-btn" type="button" id="menuBeerRankingBtn" aria-label="Abrir BEER SCORE" title="BEER SCORE" hidden><span class="menu-view-icon" aria-hidden="true">♜</span><span class="menu-view-label">BEER SCORE</span></button>
           <button class="menu-view-btn" type="button" id="menuFullscreenBtn" aria-label="Ativar tela cheia" title="Tela cheia" aria-pressed="false"><span class="menu-view-icon" aria-hidden="true">⛶</span><span class="menu-view-label" id="menuFullscreenLabel">Tela cheia</span></button>
           <span class="menu-control-clock" aria-label="Hora atual"><span class="menu-control-clock-icon" aria-hidden="true">◷</span><strong id="menuControlClock">--:--</strong></span>
         </div>
@@ -1272,7 +1272,7 @@
   <div class="menu-event-art" id="menuEventArt" role="dialog" aria-modal="true" aria-label="Mídia vertical do evento" hidden>
     <img class="menu-event-art-media" id="menuEventArtImage" alt="Arte do evento no Ilha Bar" hidden />
     <video class="menu-event-art-media" id="menuEventArtVideo" aria-label="Vídeo do evento no Ilha Bar" muted autoplay playsinline webkit-playsinline preload="auto" controlslist="nodownload nofullscreen noremoteplayback" disablepictureinpicture disableremoteplayback x-webkit-airplay="deny" tabindex="-1" hidden></video>
-    <section class="beer-ranking-frame" id="menuBeerRanking" aria-label="Ranking de cervejas de hoje" hidden></section>
+    <section class="beer-ranking-frame" id="menuBeerRanking" aria-label="BEER SCORE de hoje" hidden></section>
     <button class="menu-event-art-close" type="button" id="menuEventArtClose" aria-label="Fechar mídia do evento" title="Voltar ao cardápio">×</button>
   </div>
 
@@ -1384,7 +1384,7 @@
         resetEventArtMedia();
         const overlay = document.getElementById('menuEventArt');
         const frame = document.getElementById('menuBeerRanking');
-        overlay.setAttribute('aria-label', 'Ranking de cervejas de hoje');
+        overlay.setAttribute('aria-label', 'BEER SCORE de hoje');
         overlay.hidden = false;
         frame.hidden = false;
         if (openedManually) beerRankingPage = 0;
@@ -2153,7 +2153,7 @@
       loadMenu();
       loadEventArt();
       loadBeerRanking();
-      if (RANKING_ONLY_VIEW) { document.title = 'Ranking de cervejas | Ilha Bar'; showBeerRankingSlide(false); }
+      if (RANKING_ONLY_VIEW) { document.title = 'BEER SCORE | Ilha Bar'; showBeerRankingSlide(false); }
       setInterval(updateClock, 1000);
       setInterval(function () {
         if (!document.hidden) { loadMenu(); loadBeerRanking(); }

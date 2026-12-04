@@ -43,7 +43,8 @@ test('empates mantêm a posição do servidor, nomes são escapados e páginas p
 });
 test('estados vazios e indisponíveis são explícitos sem dados guardados', () => {
   assert.match(ranking.render(ranking.normalize(payload([]), day)), /Nenhuma cerveja lançada/);
-  assert.match(ranking.render(null, 0, 'disabled'), /Ranking desativado/);
+  assert.match(ranking.render(ranking.normalize(payload([]), day)), /<h1>BEER<br><em>SCORE<\/em><\/h1>/);
+  assert.match(ranking.render(null, 0, 'disabled'), /BEER SCORE desativado/);
   assert.match(ranking.render(null, 0, 'unavailable'), /Reconectando/);
   assert.doesNotMatch(ranking.render(null, 0, 'unavailable'), /beer-ranking-entry/);
 });
