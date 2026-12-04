@@ -82,6 +82,58 @@ test('falha do clima é isolada, sem loop de requisições nem rejeição solta'
   assert.equal(client.snapshot().loading, false);
 });
 
+test('falha transitória se recupera pelo endpoint local após um minuto, inclusive depois de recarregar', async () => {
+  let time = start, calls = 0;
+  const saved = new Map();
+  const storage = { getItem: key => saved.get(key), setItem: (key, value) => saved.set(key, value) };
+  const dependencies = { now: () => time, storage, fetch: async url => {
+    assert.equal(url, '/api/bar-weather');
+    calls++;
+    if (calls === 1) throw new Error('offline');
+    return response(forecast());
+  } };
+  await weather.create(null, dependencies).refresh();
+  const reloaded = weather.create(null, dependencies);
+  time += 30000;
+  await reloaded.refresh();
+  assert.equal(calls, 1, 'backoff persiste no reload');
+  time += 30001;
+  await reloaded.refresh();
+  assert.equal(calls, 2);
+  assert.equal(reloaded.snapshot().weather.temperature, 25);
+});
+
+test('migração ignora bloqueio vazio legado, preservando previsão válida e seu intervalo', async () => {
+  let calls = 0;
+  const saved = new Map([['ilha-tv-colatina-weather-v1', JSON.stringify({ payload: null, fetchedAt: start, nextRequest: start + 3 * hour })]]);
+  const storage = { getItem: key => saved.get(key), setItem: (key, value) => saved.set(key, value) };
+  const dependencies = { now: () => start, storage, fetch: async () => { calls++; return response(forecast()); } };
+  const brokenLegacy = weather.create(null, dependencies);
+  await brokenLegacy.refresh();
+  assert.equal(calls, 1);
+  assert.equal(brokenLegacy.snapshot().weather.temperature, 25);
+  saved.delete('ilha-tv-colatina-weather-v2');
+  saved.set('ilha-tv-colatina-weather-v1', JSON.stringify({ payload: forecast(), fetchedAt: start, nextRequest: start + 3 * hour }));
+  const validLegacy = weather.create(null, dependencies);
+  await validLegacy.refresh();
+  assert.equal(calls, 1, 'previsão legada válida não provoca nova consulta');
+  assert.equal(validLegacy.snapshot().weather.temperature, 25);
+});
+
+test('fallback válido com expiry curto permite recuperação do endpoint local', async () => {
+  let time = start, calls = 0;
+  const client = weather.create(null, { now: () => time, storage: null, fetch: async () => {
+    calls++; return response(forecast(), time + 120000);
+  } });
+  await client.refresh();
+  time += 60001;
+  await client.refresh();
+  assert.equal(calls, 1);
+  time += 61000;
+  await client.refresh();
+  assert.equal(calls, 2, 'expiry curto não vira outro bloqueio de três horas');
+});
+
 test('limite do provedor com Retry-After maior que três horas é respeitado', async () => {
   let time = start, calls = 0;
   const client = weather.create(null, { now: () => time, storage: null, fetch: async () => {

@@ -1272,7 +1272,10 @@
   <div class="menu-event-art" id="menuEventArt" role="dialog" aria-modal="true" aria-label="Mídia vertical do evento" hidden>
     <img class="menu-event-art-media" id="menuEventArtImage" alt="Arte do evento no Ilha Bar" hidden />
     <video class="menu-event-art-media" id="menuEventArtVideo" aria-label="Vídeo do evento no Ilha Bar" muted autoplay playsinline webkit-playsinline preload="auto" controlslist="nodownload nofullscreen noremoteplayback" disablepictureinpicture disableremoteplayback x-webkit-airplay="deny" tabindex="-1" hidden></video>
-    <section class="beer-ranking-frame" id="menuBeerRanking" aria-label="BEER SCORE de hoje" hidden></section>
+    <section class="beer-ranking-frame" id="menuBeerRanking" aria-label="BEER SCORE de hoje" hidden>
+      <video class="beer-ranking-background" id="menuBeerBackground" data-src="/menu/assets/beer-background-v1.mp4" muted autoplay loop playsinline webkit-playsinline preload="none" aria-hidden="true" tabindex="-1" disablepictureinpicture disableremoteplayback></video>
+      <div class="beer-ranking-content" id="menuBeerRankingContent"></div>
+    </section>
     <button class="menu-event-art-close" type="button" id="menuEventArtClose" aria-label="Fechar mídia do evento" title="Voltar ao cardápio">×</button>
   </div>
 
@@ -1336,15 +1339,35 @@
       let beerRankingObservedDay = IlhaBeerRanking.dayKey();
       const beerWeather = IlhaTvWeather.create(paintBeerLocal);
       let beerLocalMarkup = '';
+      const beerReducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
 
       function tvSlides() {
         return currentEventSlides.concat(currentBeerRanking ? [{ mediaType: 'beer-ranking', durationSeconds: currentBeerRanking.duration_seconds }] : []);
       }
 
       function paintBeerRanking() {
-        document.getElementById('menuBeerRanking').innerHTML = IlhaBeerRanking.render(currentBeerRanking, beerRankingPage, beerRankingState, { controls: RANKING_ONLY_VIEW, fullscreen: Boolean(document.fullscreenElement), weather: beerWeather.snapshot(), now: new Date() });
+        // Keep the video node and playback position while scores, pages and weather refresh.
+        document.getElementById('menuBeerRankingContent').innerHTML = IlhaBeerRanking.render(currentBeerRanking, beerRankingPage, beerRankingState, { controls: RANKING_ONLY_VIEW, fullscreen: Boolean(document.fullscreenElement), weather: beerWeather.snapshot(), now: new Date() });
         beerLocalMarkup = '';
         paintBeerLocal();
+        syncBeerBackground();
+      }
+
+      function syncBeerBackground() {
+        const frame = document.getElementById('menuBeerRanking');
+        const video = document.getElementById('menuBeerBackground');
+        const still = beerReducedMotion.matches || Boolean(navigator.connection && navigator.connection.saveData);
+        if (MOBILE_MENU_VIEW || frame.hidden || document.hidden || still) {
+          video.pause();
+          if (still || MOBILE_MENU_VIEW) {
+            frame.classList.remove('has-beer-video');
+            if (video.hasAttribute('src')) { video.removeAttribute('src'); video.load(); }
+          }
+          return;
+        }
+        video.muted = true;
+        if (!video.hasAttribute('src')) video.src = video.dataset.src;
+        if (video.paused) video.play().catch(function () { frame.classList.remove('has-beer-video'); });
       }
 
       function paintBeerLocal() {
@@ -1808,6 +1831,8 @@
           beerRankingPage = (beerRankingPage + 1) % IlhaBeerRanking.pageCount(currentBeerRanking);
         }
         rankingFrame.hidden = true;
+        const beerBackground = document.getElementById('menuBeerBackground');
+        if (beerBackground) beerBackground.pause();
         const image = document.getElementById('menuEventArtImage');
         const video = document.getElementById('menuEventArtVideo');
         image.onload = null;
@@ -2142,6 +2167,20 @@
       document.getElementById('menuBeerRanking').addEventListener('click', function (event) {
         if (event.target.closest('[data-beer-ranking-fullscreen]')) toggleFullscreen();
       });
+      document.getElementById('menuBeerBackground').addEventListener('playing', function () {
+        const frame = document.getElementById('menuBeerRanking');
+        if (MOBILE_MENU_VIEW || frame.hidden || document.hidden || beerReducedMotion.matches || Boolean(navigator.connection && navigator.connection.saveData)) {
+          this.pause();
+          frame.classList.remove('has-beer-video');
+          return;
+        }
+        frame.classList.add('has-beer-video');
+      });
+      document.getElementById('menuBeerBackground').addEventListener('error', function () {
+        document.getElementById('menuBeerRanking').classList.remove('has-beer-video');
+      });
+      if (beerReducedMotion.addEventListener) beerReducedMotion.addEventListener('change', syncBeerBackground);
+      if (navigator.connection && navigator.connection.addEventListener) navigator.connection.addEventListener('change', syncBeerBackground);
       document.getElementById('menuFullscreenBtn').addEventListener('click', toggleFullscreen);
       document.getElementById('menuMobileCategories').addEventListener('click', function (event) {
         const button = event.target.closest('[data-menu-category-filter]');
@@ -2191,6 +2230,7 @@
           clearTimeout(eventSlideshowTransitionTimer);
           clearTimeout(eventSlideshowLoadTimer);
           document.getElementById('menuEventArtVideo').pause();
+          document.getElementById('menuBeerBackground').pause();
           tvTransitionPlaybackEpoch += 1;
           resetTvTransition();
         }
