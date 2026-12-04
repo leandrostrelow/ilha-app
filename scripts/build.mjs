@@ -27,8 +27,13 @@ if (!/^\d{4}-\d{2}-\d{2}\.\d{4}$/.test(String(version.version || ''))) {
   throw new Error('app-version.json possui formato de versao invalido.');
 }
 
+// Version the imported model too: a fresh editor must not run an older cached eligibility rule.
+const lagerModelHash = createHash('sha256').update(await readFile(path.join(destination, 'lagercup/model.js'))).digest('hex').slice(0,16);
+const lagerAppPath = path.join(destination, 'lagercup/app.js');
+await writeFile(lagerAppPath, (await readFile(lagerAppPath, 'utf8')).replaceAll("'./model.js'", `'./model.js?v=${lagerModelHash}'`));
+
 // Keep public pages, lead forms and the administrative module in the same release.
-for (const [page, assets] of [['cresol/index.html', ['cresol/app.js', 'cresol/styles.css']], ['day-use/index.html', ['day-use/register.js','day-use/styles.css']], ['aulas.html', ['aulas.js','aulas.css']], ['adm/index.html', ['adm/leads.js','adm/leads.css','adm/events.js','adm/events.css','adm/day-use.js','adm/day-use.css']], ['eventos/index.html', ['eventos/public.js','eventos/public.css']]]) {
+for (const [page, assets] of [['lagercup/index.html', ['lagercup/app.js', 'lagercup/styles.css']], ['cresol/index.html', ['cresol/app.js', 'cresol/styles.css']], ['day-use/index.html', ['day-use/register.js','day-use/styles.css']], ['aulas.html', ['aulas.js','aulas.css']], ['adm/index.html', ['adm/leads.js','adm/leads.css','adm/events.js','adm/events.css','adm/day-use.js','adm/day-use.css']], ['eventos/index.html', ['eventos/public.js','eventos/public.css']]]) {
   const file = path.join(destination, page);
   let html = await readFile(file, 'utf8');
   for (const asset of assets) {
