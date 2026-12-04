@@ -1,173 +1,100 @@
 # Lager Cup: contrato e persistência
 
-A página `/lagercup` usa o mesmo Supabase e a mesma autenticação administrativa do Ilha. A organização edita na própria página; `/lagercup/admin` é somente um atalho para esse modo. O modo público/TV não precisa de login. A atualização pública pode consultar o snapshot a cada cinco segundos, mantendo o último estado quando a conexão falhar.
+## Escalação por capitão — 04/12/2026
 
-## Entrega do banco
+A página `/lagercup` usa a autenticação administrativa existente do Ilha. O público e a TV consultam somente a projeção pública. A organização continua na própria página, mas cada conta de capitão só pode salvar e consultar suas próprias escolhas privadas.
 
-Base: `supabase/migrations/20261202145716_lagercup_live_competition.sql` (aplicada remotamente como `20261202152305_lagercup_live_competition`). Revisão do regulamento: `supabase/migrations/20261202162634_lagercup_rounds_and_rules.sql`.
+As duas janelas têm três rodadas de dois jogos. Na janela 1, a quadra 1 recebe A+A e a quadra 2 B+B. Na janela 2, ambas recebem A+B. A primeira rodada de cada janela é às cegas. Nas rodadas 2 e 3, a vencedora anterior de cada quadra envia primeiro uma dupla definitiva; a adversária consulta esse anúncio e envia a resposta. A resposta permanece oculta até a revelação. A rodada seguinte exige os dois jogos anteriores encerrados; a janela 2 exige os seis jogos da janela 1 encerrados.
 
-A migration cria uma edição `lagercup-2026` com 24 participantes, duas equipes, 12 jogos regulares sem escalação, placar 0–0 e data 05/12/2026. A revisão aprovada troca Nitz para o espaço da categoria A (`c-a-5`) e PP para o espaço da B (`c-b-3`). A atualização da edição existente exige revisão 1, nomes originais e nenhum jogo programado/iniciado; registra antes/depois na auditoria e incrementa a revisão. Se a edição mudou desde a conferência, aborta para revisão, sem sobrescrever dados. Reaplicar a revisão não reverte edições posteriores. O seed usa `ON CONFLICT DO NOTHING`: reaplicar a entrega não substitui nomes, configurações, escalações nem resultados existentes. Carregar a página não executa seed nem cria dados.
-
-A entrega é isolada dos torneios anteriores, reservas, cobranças, Asaas e notificações. Aplicar o banco segue a entrega separada e a reconciliação do histórico de migrations descritas em `docs/publicacao.md`. Não aplicar `db push` em produção a partir de uma pasta com histórico não reconciliado. Não há dependência de chave privilegiada no navegador.
+Salvar rascunho não equivale a enviar. O envio exige duplas completas e trava as escolhas. `Revelar confrontos` exige os quatro envios da rodada (duas equipes × duas quadras), e publica os dois jogos na mesma transação. Não há prévia da escalação adversária na confirmação.
 
 ## Dados e autorização
 
-- `private.lagercup_events`: estado oficial completo, revisão crescente e data da última alteração. Nenhum acesso direto para `anon`/`authenticated`.
-- `private.lagercup_audit`: cada ação aceita registra ator, motivo, revisão e estados anterior/posterior. Não há acesso direto para usuários; o trigger bloqueia alterações/exclusões do histórico.
-- `public.lagercup_public_snapshots`: somente projeção sanitizada, com RLS de leitura pública. Nenhuma escrita direta para `anon`/`authenticated`.
+- `private.lagercup_events`: estado completo e revisão crescente. Sem acesso direto de `anon` ou `authenticated`.
+- `private.lagercup_captains`: vínculo de conta autenticada à equipe e edição, provisionado separadamente por operação administrativa revisada. Não aceitar equipe fornecida pelo navegador como autorização.
+- `private.lagercup_audit`: histórico imutável com antes/depois; sem leitura direta dos clientes.
+- `public.lagercup_public_snapshots`: somente projeção sanitizada, com RLS de leitura pública e sem escrita direta dos clientes.
 
-As funções administrativas exigem `auth.uid()` e `public.current_user_role() = 'admin'`. Esta é a verificação existente que usa perfil ativo e conta de acesso protegida. `user_metadata` não concede permissão. Os wrappers públicos usam `SECURITY INVOKER`; as duas funções internas de administração têm `SECURITY DEFINER`, `search_path` vazio, referências qualificadas e verificação explícita de administrador.
+As operações de organização exigem `auth.uid()` e `public.current_user_role() = 'admin'`, que verifica perfil ativo e acesso protegido. O vínculo de capitão não substitui essa verificação. Um administrador sem vínculo pode operar resultados e revelar uma rodada pronta, mas não pode escolher duplas nem ver rascunhos de outra conta. `user_metadata` não concede acesso.
 
-Os elencos são públicos. Uma janela não revelada **não contém a propriedade `lineups`** no snapshot público, e seus jogos não contêm jogadores escalados. Na janela 2, cada rodada é revelada separadamente: após a primeira revelação, os seis espaços de `lineups` aparecem, mas duplas de rodadas ainda não reveladas são sempre `[null,null]`. Os jogos dessas rodadas também continuam sem jogadores. Salvar o rascunho de apenas uma equipe nunca revela suas duplas. A revelação materializa as escolhas das duas equipes na mesma transação que publica o snapshot. O histórico completo fica privado; a leitura administrativa retorna apenas os últimos 50 metadados de auditoria.
+A mesma filtragem é aplicada às leituras administrativas e às respostas de mutação. O capitão recebe suas próprias escolhas; do adversário recebe apenas duplas já reveladas ou o anúncio definitivo da vencedora nas rodadas seguintes. Os IDs dos atletas, nomes congelados das partidas, auditoria e seleção de equipe na interface não constituem caminhos alternativos para obter escolhas ocultas. O elenco completo é público; o sigilo protege a composição e a ordem das duplas.
 
 ## RPCs
 
 ```js
-// Público ou usuário autenticado.
 supabase.rpc('lagercup_public_state', { p_slug: 'lagercup-2026' });
-
-// Somente administrador autenticado.
 supabase.rpc('lagercup_admin_state', { p_slug: 'lagercup-2026' });
-
 supabase.rpc('lagercup_admin_action', {
   p_slug: 'lagercup-2026',
-  p_action: 'start_match',
-  p_payload: { match_id: 1 },
-  p_expected_revision: state.revision,
+  p_action: 'submit_round_lineup',
+  p_payload: {
+    window: 1,
+    round: 1,
+    team_id: 'ressaca',
+    pairs: [['r-a-1', 'r-a-2'], ['r-b-1', 'r-b-2']]
+  },
+  p_expected_revision: state.revision
 });
 ```
 
-`p_slug` é opcional nas três RPCs e tem padrão `lagercup-2026`. A leitura pública retorna `null` para uma edição inexistente; as administrativas retornam erro. Toda ação aceita devolve o snapshot administrativo completo **já com a revisão nova**.
+O slug padrão é `lagercup-2026`. Toda escrita bloqueia a edição com `FOR UPDATE`, confere a revisão e grava estado, auditoria e projeção na mesma transação. Revisão antiga retorna `40001`; o cliente recarrega e pede conferência, sem reenviar a alteração automaticamente. Timeout de escrita também não provoca repetição automática.
 
-A escrita bloqueia a linha da edição (`FOR UPDATE`), confere a revisão recebida e altera estado, auditoria e projeção numa transação. Uma segunda edição usando uma revisão antiga falha com `40001`, inclusive se aguardou o lock da primeira. O cliente deve recarregar e pedir nova conferência; não deve reenviar automaticamente a alteração com uma revisão nova. Repetir uma confirmação com a revisão anterior também falha. Reconfirmar um resultado atual, com motivo, recalcula a partir dos jogos e não acrescenta pontos em duplicidade.
-
-Erros principais:
-
-| SQLSTATE | Significado |
-| --- | --- |
-| `42501` | Usuário não autorizado ou operação direta proibida |
-| `40001` | Revisão desatualizada; atualizar e conferir antes de salvar |
-| `22023` | Validação de escalação, estado, regra, quadra ou placar |
-| `P0002` | Edição inexistente |
-
-Campos de data/número malformados também podem retornar os erros de conversão do PostgreSQL. Exibir `error.message` como texto, nunca como HTML.
-
-## Snapshot
-
-```json
-{
-  "revision": 1,
-  "updated_at": "2026-12-02T15:00:00+00:00",
-  "event": {
-    "slug": "lagercup-2026", "name": "Lager Cup", "edition": 2026,
-    "start_date": "2026-12-05", "end_date": "2026-12-05",
-    "location": "Ilha Tênis Colatina", "timezone": "America/Sao_Paulo",
-    "court_count": 2, "super_set_games": 8, "no_ad": true,
-    "tiebreak_at": 7, "tiebreak_target": 7, "started_at": null
-  },
-  "teams": [
-    {"id":"ressaca","name":"Ressaca","color":"#C00058","crest":"/lagercup/assets/ressaca-logo.png"},
-    {"id":"cachaca","name":"Cachaça","color":"#263FC5","crest":"/lagercup/assets/cachaca-logo.png"}
-  ],
-  "players": [
-    {"id":"r-a-1","team_id":"ressaca","category":"A","name":"Evandro"}
-  ],
-  "windows": [
-    {"number":1,"revealed":false,"revealed_at":null},
-    {"number":2,"revealed":false,"revealed_at":null,"revealed_rounds":[]},
-    {"number":3,"revealed":false,"revealed_at":null}
-  ],
-  "matches": [],
-  "decider": {},
-  "summary": {
-    "totals":{"ressaca":0,"cachaca":0}, "completed":0,
-    "champion":null, "phase":"waiting", "decider_required":false
-  }
-}
-```
-
-Exemplo abreviado: `players` tem 24 registros, `matches` tem 12 e `decider` sempre existe. Na leitura administrativa, cada janela tem `lineups: { ressaca: [...], cachaca: [...] }`. A janela 2 conserva seis pares privados por equipe, mas as ações editam somente os dois da rodada atual. `revealed_rounds` enumera as rodadas reveladas (1, 2, 3); `revealed` passa a `true` na primeira revelação, indicando que a janela começou. O público recebe somente as duplas reveladas, nunca as escolhas futuras.
-
-Identificadores fixos dos jogadores: `r-a-1` a `r-a-6`, `r-b-1` a `r-b-6`, `c-a-1` a `c-a-6`, `c-b-1` a `c-b-6`. A ordem corresponde aos nomes do briefing. Nome editável não muda o identificador. Equipe e categoria de cada espaço são fixas para preservar seis A e seis B por equipe.
-
-`summary.phase`: `waiting`, `window1`, `interval`, `window2`, `decider`, `finished`. `summary.completed` conta apenas os 12 jogos regulares. `champion` é `ressaca`, `cachaca` ou `null`; pode estar definido antes do encerramento de todos os jogos ao alcançar pelo menos 13 pontos.
-
-Formato de um jogo:
-
-```json
-{
-  "id":1, "number":1, "window":1, "category":"A+A",
-  "court":1, "sequence":1, "scheduled_at":null,
-  "status":"awaiting_lineup",
-  "players":{"ressaca":[],"cachaca":[]},
-  "score":{"ressaca":0,"cachaca":0},
-  "tiebreak":null, "winner":null, "points":1,
-  "names_snapshot":null
-}
-```
-
-Estados: `awaiting_lineup`, `scheduled`, `live`, `finished`. Após o primeiro início, `started_at` permanece mesmo depois de uma reabertura. `names_snapshot` salva os nomes usados naquela partida, por equipe, e não muda quando um nome do elenco é corrigido. `finished_at` registra a confirmação mais recente; ao reabrir fica `null`.
-
-Os jogos 1, 3, 5 são A+A na quadra 1; 2, 4, 6 são B+B na quadra 2. A sequência 1–3 agrupa os pares de quadras. Os jogos 7–12 são A+B, alternando quadras, sequências 4–6. Na primeira janela, a programação não obriga uma ordem cronológica de início. Na segunda, jogos 7–8 formam a rodada 1, 9–10 a rodada 2 e 11–12 a rodada 3. Cada rodada define uma dupla por quadra, que permanece fixa; só é possível avançar após os dois jogos de cada rodada anterior terminarem.
-
-O desempate é `id = 13`, `window = 3`, `category = A+B`, `points = 0`, com `enabled` adicional. Seu `score` contém pontos de super tie-break, não games. Ele fica fora de `matches`; o total regular continua 12–12 após a decisão.
-
-## Ações e payloads
-
-Todas recebem a revisão atual. Campos não previstos não alteram outros dados. `reason` pode ter até mil caracteres.
+Ações de escalação:
 
 | Ação | Payload |
 | --- | --- |
-| `save_event` | Campos opcionais: `name`, `edition`, `start_date`, `end_date`, `location`, `timezone`, `no_ad`, `tiebreak_at`, `tiebreak_target` |
-| `save_team` | `team_id` e campos opcionais `name`, `color`, `crest` |
-| `save_player` | `player_id`, `name`, `replace` opcional (boolean), `reason` quando for correção após participação |
-| `save_lineup` | `window` (1 ou 3), `team_id`, `pairs`, `reason` para corrigir janela revelada |
-| `reveal_window` | `window` (1 ou 3); `reason` para republicação |
-| `save_round_lineup` | `round` (1, 2 ou 3), `team_id`, `pairs` com duas duplas A+B, na ordem quadra 1 e quadra 2 |
-| `reveal_round` | `round` (1, 2 ou 3); revela as duas equipes simultaneamente |
-| `schedule_match` | `match_id`, `court` (1 ou 2), `scheduled_at` (ISO com fuso ou `null`) |
-| `start_match` | `match_id` |
-| `save_score` | `match_id`, `score: {ressaca, cachaca}`, `tiebreak: null` ou `{ressaca, cachaca}` |
-| `finish_match` | Mesmo payload de `save_score`; `reason` obrigatório para corrigir um jogo já encerrado |
-| `reopen_match` | `match_id`, `reason` obrigatório |
+| `save_round_lineup` | `window` (1 ou 2), `round` (1–3), `team_id`, `pairs` com duas duplas em ordem de quadra; `court` (1 ou 2) nas rodadas seguintes |
+| `submit_round_lineup` | Mesmo formato; envia e trava as duas duplas na rodada 1, ou a dupla da `court` nas rodadas 2/3 |
+| `reveal_round` | `window`, `round`; exige todos os envios completos |
+| `save_lineup` | Somente `window: 3`, `team_id`, `pairs` com uma dupla A+B, para rascunho do desempate |
+| `submit_lineup` | Mesmo formato do desempate; envia e trava a escolha da própria equipe |
+| `reveal_window` | Somente `window: 3`; exige os dois envios |
 
-Regras de configuração: Super Set de 8 e gatilho do tie-break em 7–7 fazem parte do formato. `no_ad` e a meta do tie-break (5 a 21, inicial 7) são editáveis somente antes do primeiro jogo. Datas usam `AAAA-MM-DD`, horários usam ISO com fuso e são exibidos no fuso do evento. A edição aceita 2026 a 2100. Alterar texto, local, data ou escudos não altera resultados.
+As ações antigas de escalação da janela inteira são rejeitadas para as janelas 1 e 2. A omissão de `window` também é rejeitada no fluxo por rodadas, evitando interpretar um cliente antigo como novo. Informar outra equipe no payload não muda a identidade do capitão.
 
-`save_player` com `replace: true` só funciona se o espaço do participante nunca iniciou uma partida. A substituição mantém equipe, categoria e identificador do espaço; o nome anterior permanece na auditoria. Uma correção ortográfica depois da participação exige motivo e preserva os nomes gravados nas partidas.
+Rascunhos aceitam posições `null`, mas rejeitam atleta de outra equipe, categoria incompatível, repetição dentro da rodada e reutilização na mesma janela. O envio valida a completude. Nas rodadas 2/3, o servidor verifica o vencedor da partida anterior da mesma quadra, impede resposta antes do anúncio e não aceita alteração do anúncio após envio. Uma nova janela permite reutilizar os atletas. O desempate permite repetir uma parceria A+B.
 
-`save_lineup` aceita `null` em posições ainda não preenchidas. Mesmo no rascunho, rejeita jogadores duplicados, de outra equipe ou de categoria incompatível. Janela 1: array com seis duplas, primeiras três A+A e últimas três B+B. Janela 3: uma dupla A+B. A janela 2 rejeita essas ações antigas; usa `save_round_lineup` e `reveal_round`.
+## Snapshot de escalação
+
+A leitura administrativa inclui `captain_team_id`, ou `null` para organizador sem equipe. `windows[].lineups` usa seis posições cronológicas nas janelas regulares: duas por rodada. Dados adversários não autorizados são omitidos ou substituídos por posições vazias. O cliente nunca tenta reconstruir escalações ausentes a partir do elenco.
+
+Cada janela regular inclui `rounds` com:
 
 ```json
 {
-  "window": 1,
-  "team_id": "ressaca",
-  "pairs": [
-    ["r-a-1","r-a-2"],["r-a-3","r-a-4"],["r-a-5","r-a-6"],
-    ["r-b-1","r-b-2"],["r-b-3","r-b-4"],["r-b-5","r-b-6"]
-  ]
+  "number": 1,
+  "revealed": false,
+  "eligible": true,
+  "can_reveal": false,
+  "submitted": {"ressaca": [false, false], "cachaca": [false, false]},
+  "first_teams": [null, null]
 }
 ```
 
-Na revelação da janela 1, as duas equipes precisam estar completas: todos os 12 jogadores exatamente uma vez. A primeira dupla A enfrenta a primeira dupla A; primeira B enfrenta primeira B. Depois de revelada, uma escalação dessa janela só pode ser corrigida com motivo e antes de qualquer jogo da janela ter iniciado; a correção republica a janela inteira atomicamente.
+`first_teams` indica quem anuncia primeiro em cada quadra nas rodadas 2/3. `submitted` informa apenas a prontidão, sem revelar a escolha às cegas. A janela de desempate usa `submitted: {ressaca: false, cachaca: false}`. `revealed_rounds` mantém as rodadas já publicadas; `revealed` da janela passa a verdadeiro na primeira revelação.
 
-Na janela 2, a rodada 1 só pode ser montada depois dos seis jogos da primeira janela estarem encerrados. Rodadas 2 e 3 exigem todos os jogos das rodadas anteriores encerrados. Exemplo de rascunho da primeira rodada:
+Os jogos continuam com `id`, `number`, `window`, `category`, `court`, `sequence`, `scheduled_at`, `status`, `players`, `score`, `tiebreak`, `winner`, `points` e `names_snapshot`. Antes de revelar, os confrontos completos não são materializados para o público. Os IDs 1–6 pertencem à primeira janela e 7–12 à segunda; ímpares na quadra 1, pares na quadra 2. O desempate é 13 e fica em `decider`, fora dos 12 jogos regulares.
 
-```json
-{"round":1,"team_id":"ressaca","pairs":[["r-a-1","r-b-1"],["r-a-2","r-b-2"]]}
-```
+## Resultados e operação
 
-`save_round_lineup` aceita espaços `null`, mas valida os seis pares da janela para impedir repetição de jogadores das rodadas anteriores, categoria incorreta, jogador de outra equipe ou duplicação dentro da rodada. `reveal_round` exige os dois pares completos das duas equipes. Após a revelação, não aceita mudanças nas duplas mesmo com motivo; a escolha fica fixa. A API antiga de janela inteira é rejeitada, e os confrontos A+B não podem mudar de quadra por `schedule_match`.
+Permanecem `save_event`, `save_team`, `save_player`, `schedule_match`, `start_match`, `save_score`, `finish_match` e `reopen_match`. A edição de horário continua disponível; as quadras regulares são fixas para preservar a ordem de escolha. O início exige confronto revelado, etapa liberada, quadra livre e jogadores sem outra partida ao vivo.
 
-`start_match` exige confronto revelado e estado `scheduled`. Rejeita quadra ocupada ou qualquer jogador que já esteja em outra partida ao vivo. Mudar a quadra de uma partida ao vivo aplica a mesma validação. Na segunda janela, cada início exige sua rodada revelada e todos os jogos anteriores concluídos; reabrir um jogo anterior pausa os próximos inícios e novas revelações até sua confirmação. Isso preserva as escalações e resultados de rodadas posteriores, sem apagá-los.
+`save_score` não soma pontos à equipe. `finish_match` deriva o vencedor do resultado e recalcula os totais sem duplicidade. A primeira janela vale um ponto por vitória e a segunda três, totalizando 24. Todos os jogos são realizados mesmo com título antecipado. Em 12–12, o super tie-break define a campeã sem somar ao total regular.
 
-`save_score` não atribui pontos de equipe. `finish_match` valida o encerramento e deriva o vencedor, ignorando qualquer tentativa de enviar vencedor/pontos/totais manualmente. Resultado regular: 8–0 até 8–6, ou 8–7 com tie-break válido, meta configurada, diferença de dois e mesmo vencedor. Exemplo: 8–7, tie-break 9–7. Em 7–7, o tie-break parcial pode ser atualizado sem encerrar.
+O resultado regular vai de 8–0 a 8–6, ou 8–7 com tie-break válido e vencedor consistente. A decisão exige 10 pontos e diferença mínima de dois. `names_snapshot` preserva os nomes usados na partida. Mudanças de regras permanecem bloqueadas após o início.
 
-Após 12 jogos e total 12–12, libera janela 3. Cada equipe escolhe uma dupla A+B, revelada simultaneamente. O encerramento exige pelo menos 10 pontos e diferença de dois; acima de 10, o placar final termina com diferença exatamente dois (ex.: 12–10). O resultado não soma pontos ao total regular.
+Correções e reaberturas exigem motivo. Uma alteração de resultado anterior não pode invalidar a ordem de escalação de duplas posteriores já enviadas. A API rejeita essa operação em vez de apagar escolhas ou reinterpretar retrospectivamente quem deveria anunciar primeiro. Não existe liberação estratégica de duplas já enviadas.
 
-`reopen_match` retira vencedor e pontos derivados, mantém o placar anterior para conferência e coloca o jogo em `scheduled`. É preciso iniciá-lo novamente para atualizar seu resultado. Corrigir/reabrir um jogo regular recalcula título e desempate. Se o empate deixa de ser válido, a decisão e suas escalações saem do estado atual, mas o estado integral anterior permanece na auditoria. Caso o empate volte, uma nova decisão precisa ser escolhida e confirmada.
+A exceção de substituição por sorteio na segunda janela continua no regulamento para condução pela organização. Esta entrega não cria um sorteador automático nem autoriza livre repetição de atletas pela API.
 
-## Verificações
+## Sessões e sigilo no computador compartilhado
 
-`test/supabase/lagercup.test.sql` usa uma edição e contas sintéticas dentro de transação com rollback. Testa composição, identificação e seed, leitura anônima, bloqueio de não administradores mesmo com metadados falsos, rascunhos das três janelas, revelação parcial segura por rodada, bloqueio do fluxo antigo, participação única entre rodadas, avanço somente após os dois jogos, reabertura de rodada anterior, revisão desatualizada, categorias, duplicados, conflito de quadra e jogador, regras congeladas, histórico de nomes, tie-break, cenário 0–6 + quatro vitórias de três pontos = 12–12, decisão, correção, reabertura, título antecipado e realização dos jogos restantes, persistência, auditoria e ausência de duplicidade.
+`Ver como público` mantém a conta conectada e remove os dados privados da tela. `Sair / trocar conta` limpa a sessão administrativa compartilhada, editor e escolhas em memória, e permite o login do outro capitão. Respostas assíncronas da conta anterior são descartadas por mudança de sessão. Rascunhos não são persistidos em localStorage.
 
-O mesmo bloco SQL foi executado num PostgreSQL descartável PGlite, com fixtures locais de autenticação. A validação completa das migrations e do pgTAP do projeto deve rodar no PostgreSQL/Supabase de CI. Nenhum desses testes deve apontar para produção ou para dados reais.
+## Entrega e testes
+
+As migrations canônicas anteriores são `20261202145716_lagercup_live_competition.sql`, `20261202162634_lagercup_rounds_and_rules.sql` e `20261202172244_lagercup_organizer_unlock.sql`. A nova entrega é `20261204124003_lagercup_private_captain_rounds.sql`. Ela adapta o estado existente sem resetar nomes, placares ou histórico. O vínculo das duas contas é aplicado separadamente e não é semeado com dados pessoais no repositório.
+
+O preflight de 04/12 comparou as 16 funções Lager Cup em produção com as definições locais anteriores: todos os corpos coincidem após normalização de espaços. Os timestamps remotos correspondentes são `20261202152305`, `20261202170109` e `20261202175332`. Aplicar somente a nova migration revisada, com registro no histórico; nunca usar `db push` para reenviar a cadeia histórica.
+
+Testes usam apenas usuários e edições sintéticas em banco descartável, incluindo isolamento por capitão, leitura pública, troca de equipe adulterada, envio incompleto, revelação antecipada, ordem por vencedor, repetição de atleta, revisão concorrente, progressão das duas janelas e manutenção das regras de resultado. A CI executa as migrations e contratos em PostgreSQL real. A entrega do banco e a publicação Git/Vercel seguem `docs/publicacao.md`, com verificações separadas.
