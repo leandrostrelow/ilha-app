@@ -1,5 +1,8 @@
 .beer-ranking-frame {
   --beer-unit: min(1vw, .5625vh);
+  --lager-panel: radial-gradient(ellipse at 0 100%, #71204e99, transparent 65%), linear-gradient(120deg, #181337f5, #101f55f5);
+  --lager-gold: #f8d982;
+  --lager-muted: #c8cbe0;
   position: absolute;
   left: 50%;
   top: 50%;
@@ -32,9 +35,9 @@
   }
 }
 .beer-ranking-header, .beer-ranking-main, .beer-ranking-footer { position: relative; z-index: 1; }
-.beer-ranking-header, .beer-ranking-footer, .beer-ranking-section-label { text-shadow: 0 1px 3px #291500b3; }
-.beer-ranking-brand { display: flex; align-items: center; justify-content: space-between; gap: calc(var(--beer-unit) * 3); background: #271500bf; border-radius: calc(var(--beer-unit) * .8); box-shadow: 0 0 0 calc(var(--beer-unit) * 1.4) #271500bf; }
-.beer-ranking-brand img { width: calc(var(--beer-unit) * 23); height: calc(var(--beer-unit) * 9); object-fit: contain; object-position: left center; }
+.beer-ranking-header, .beer-ranking-footer, .beer-ranking-section-label { text-shadow: 0 1px 3px #090f30b3; }
+.beer-ranking-brand { display: flex; align-items: center; justify-content: space-between; gap: calc(var(--beer-unit) * 3); background: var(--lager-panel); border-radius: calc(var(--beer-unit) * .8); box-shadow: 0 0 0 calc(var(--beer-unit) * 1.4) #171a40, 0 0 0 calc(var(--beer-unit) * 1.5) #ebce8170; }
+.beer-ranking-brand img { width: calc(var(--beer-unit) * 23); height: calc(var(--beer-unit) * 9); object-fit: contain; object-position: left center; filter: grayscale(1) brightness(0) invert(1); }
 .beer-ranking-local { width: calc(var(--beer-unit) * 51); min-width: 0; margin-left: auto; }
 .beer-ranking-date-row { display: flex; align-items: center; justify-content: flex-end; gap: calc(var(--beer-unit) * 1.8); color: #f1eddc; font-size: calc(var(--beer-unit) * 2.15); font-weight: 650; letter-spacing: -.02em; white-space: nowrap; }
 .beer-ranking-date, .beer-ranking-date-row time { display: inline-flex; align-items: center; gap: calc(var(--beer-unit) * .8); }
@@ -44,24 +47,24 @@
 .beer-weather-icon { display: grid; place-items: center; width: calc(var(--beer-unit) * 3.5); height: calc(var(--beer-unit) * 3.5); color: #f4ce74; }
 .beer-weather-icon svg { width: 100%; height: 100%; }
 .beer-weather-temp { color: #fff5d3; font-size: calc(var(--beer-unit) * 3.1); font-weight: 750; line-height: 1; letter-spacing: -.06em; white-space: nowrap; font-variant-numeric: tabular-nums; }
-.beer-weather-details { min-width: 0; color: #c7d0c3; font-size: calc(var(--beer-unit) * 1.4); line-height: 1.35; }
+.beer-weather-details { min-width: 0; color: var(--lager-muted); font-size: calc(var(--beer-unit) * 1.4); line-height: 1.35; }
 .beer-weather-details b { display: block; color: #f2ebd4; font-size: calc(var(--beer-unit) * 1.65); font-weight: 650; }
 .beer-weather-details span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.beer-weather-source { grid-column: 1 / -1; justify-self: end; color: #a8b8ac; font-size: calc(var(--beer-unit) * 1.05); line-height: 1.2; text-decoration: none; margin-top: calc(var(--beer-unit) * .35); }
+.beer-weather-source { grid-column: 1 / -1; justify-self: end; color: var(--lager-muted); font-size: calc(var(--beer-unit) * 1.05); line-height: 1.2; text-decoration: none; margin-top: calc(var(--beer-unit) * .35); }
 .beer-weather-source a { color: inherit; text-decoration: none; }
 .beer-weather-source a:hover { color: #f4ce74; text-decoration: underline; }
 .beer-weather-source a:focus-visible { outline: 2px solid #f4ce74; outline-offset: 3px; }
 .beer-ranking-weather.beer-weather-unavailable { grid-template-columns: minmax(0, 1fr); align-content: center; }
-.beer-weather-unavailable .beer-weather-details { grid-column: 1 / -1; text-align: right; color: #b6c4b8; }
+.beer-weather-unavailable .beer-weather-details { grid-column: 1 / -1; text-align: right; color: var(--lager-muted); }
 .beer-ranking-eyebrow { margin: calc(var(--beer-unit) * 3.1) 0 calc(var(--beer-unit) * 1.3); font-size: calc(var(--beer-unit) * 1.9); letter-spacing: .2em; color: #f5c66e; font-weight: 800; }
 .beer-ranking-title { margin: 0; height: calc(var(--beer-unit) * 26); display: flex; align-items: center; justify-content: center; line-height: 1; }
 .beer-ranking-title img { display: block; flex: none; width: auto; height: calc(var(--beer-unit) * 40); max-width: 100%; object-fit: contain; mix-blend-mode: screen; }
-.beer-ranking-lager-title { height: calc(var(--beer-unit) * 30); margin-top: calc(var(--beer-unit) * 2.8); flex-direction: column; gap: calc(var(--beer-unit) * .6); background: radial-gradient(ellipse at 0 100%, #71204e99, transparent 65%), linear-gradient(120deg, #181337f5, #101f55f5); border: 1px solid #ebce8170; border-radius: calc(var(--beer-unit) * 1.7); }
+.beer-ranking-lager-title { height: calc(var(--beer-unit) * 30); margin-top: calc(var(--beer-unit) * 2.8); flex-direction: column; gap: calc(var(--beer-unit) * .6); background: var(--lager-panel); border: 1px solid #ebce8170; border-radius: calc(var(--beer-unit) * 1.7); }
 .beer-ranking-lager-title img { height: calc(var(--beer-unit) * 24); mix-blend-mode: normal; }
 .beer-ranking-lager-title span { color: #f8d982; font-size: calc(var(--beer-unit) * 4); font-weight: 900; letter-spacing: .12em; line-height: 1.1; text-shadow: 0 2px 4px #0008; }
 .beer-ranking-main { flex: 1; min-height: 0; display: flex; flex-direction: column; }
-.beer-ranking-section-label { display: flex; align-items: center; justify-content: space-between; color: #ebefd8; font-size: calc(var(--beer-unit) * 1.75); font-weight: 800; letter-spacing: .09em; text-transform: uppercase; margin: calc(var(--beer-unit) * 3) 0 calc(var(--beer-unit) * 1.6); }
-.beer-ranking-eyebrow, .beer-ranking-section-label { background: #271500bf; border-radius: calc(var(--beer-unit) * .4); box-shadow: 0 0 0 calc(var(--beer-unit) * .6) #271500bf; }
+.beer-ranking-section-label { display: flex; align-items: center; justify-content: space-between; color: var(--lager-gold); font-size: calc(var(--beer-unit) * 1.75); font-weight: 800; letter-spacing: .09em; text-transform: uppercase; margin: calc(var(--beer-unit) * 3) 0 calc(var(--beer-unit) * 1.6); }
+.beer-ranking-eyebrow, .beer-ranking-section-label { background: var(--lager-panel); border-radius: calc(var(--beer-unit) * .4); box-shadow: 0 0 0 calc(var(--beer-unit) * .6) #171a40, 0 0 0 calc(var(--beer-unit) * .7) #ebce8170; }
 .beer-ranking-eyebrow { width: fit-content; }
 .beer-ranking-podium, .beer-ranking-list { padding: 0; margin: 0; list-style: none; display: grid; gap: calc(var(--beer-unit) * 1.2); }
 .beer-ranking-entry { --medal-metal: #f3c65d; --medal-shadow: #b58427; position: relative; display: grid; grid-template-columns: calc(var(--beer-unit) * 5.4) minmax(0, 1fr) auto; align-items: center; gap: calc(var(--beer-unit) * 1.6); min-height: calc(var(--beer-unit) * 7.8); padding: calc(var(--beer-unit) * 1.05) calc(var(--beer-unit) * 2); background: linear-gradient(105deg, #302052f5, #17234bf5 52%, #203b70f5); border: 1px solid #e8c27c66; border-radius: calc(var(--beer-unit) * 1.7); box-shadow: inset 0 1px #f4fff31a, 0 calc(var(--beer-unit) * .4) calc(var(--beer-unit) * 1.2) #0004; }
@@ -84,7 +87,7 @@
 .beer-ranking-medalist .beer-ranking-name { font-size: calc(var(--beer-unit) * 3.2); white-space: normal; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 .beer-ranking-volume { font-size: calc(var(--beer-unit) * 2.6); font-variant-numeric: tabular-nums; white-space: nowrap; color: #f3dcac; letter-spacing: -.035em; }
 .beer-ranking-medalist .beer-ranking-volume { font-size: calc(var(--beer-unit) * 4.2); padding-left: calc(var(--beer-unit) * 1.3); color: #fff5ce; }
-.beer-ranking-track { height: calc(var(--beer-unit) * 1.3); border-radius: 99px; background: #211604ad; border: 1px solid #d8ecd02b; margin-top: calc(var(--beer-unit) * .8); overflow: hidden; box-shadow: inset 0 1px 3px #0008; }
+.beer-ranking-track { height: calc(var(--beer-unit) * 1.3); border-radius: 99px; background: #10162dbf; border: 1px solid #d8ecd02b; margin-top: calc(var(--beer-unit) * .8); overflow: hidden; box-shadow: inset 0 1px 3px #0008; }
 .beer-ranking-medalist .beer-ranking-track { height: calc(var(--beer-unit) * 2.7); margin-top: calc(var(--beer-unit) * 1); }
 .beer-ranking-pour { height: 100%; display: block; position: relative; overflow: hidden; border-radius: inherit; background: radial-gradient(circle at 30% 72%, #fff8c872 0 1px, transparent 2px) 0 0 / calc(var(--beer-unit) * 2.3) calc(var(--beer-unit) * 1.9), radial-gradient(circle at 70% 52%, #7138003b 0 1px, transparent 2px) 0 0 / calc(var(--beer-unit) * 3.7) calc(var(--beer-unit) * 2.4), linear-gradient(0deg, #a95309 0%, #e9a714 38%, #ffd750 72%, #ffc946 84%, #fff2c3 85%); box-shadow: inset 0 -2px #b7670866, inset 0 2px #fff9e3b0, 0 0 calc(var(--beer-unit) * 1.6) #ffbf451c; transition: width 1s ease; }
 .beer-ranking-pour::before { content: ''; position: absolute; inset: 0 0 auto; height: 20%; background: radial-gradient(ellipse at 50% 35%, #fffef3 0 45%, #fff1cebf 55%, transparent 67%) 0 0 / calc(var(--beer-unit) * 1.6) 100% repeat-x; filter: drop-shadow(0 1px 1px #b777183f); }
@@ -93,7 +96,7 @@
 .beer-ranking-pour i:nth-child(3) { left: 85%; animation-delay: -.9s; }
 @keyframes beer-rise { from { transform: translateY(0); opacity: .8; } to { transform: translateY(calc(var(--beer-unit) * -3)); opacity: 0; } }
 .beer-ranking-rest-label { margin-top: calc(var(--beer-unit) * 3); }
-.beer-ranking-footer { border-top: 1px solid #f4cc7955; padding-top: calc(var(--beer-unit) * 1.8); margin-top: auto; font-size: calc(var(--beer-unit) * 1.65); color: #c1caba; }
+.beer-ranking-footer { background: var(--lager-panel); border-radius: calc(var(--beer-unit) * .8); box-shadow: 0 0 0 calc(var(--beer-unit) * .6) #171a40, 0 0 0 calc(var(--beer-unit) * .7) #ebce8170; border-top: 1px solid #f4cc7955; padding-top: calc(var(--beer-unit) * 1.8); margin-top: auto; font-size: calc(var(--beer-unit) * 1.65); color: var(--lager-muted); }
 .beer-ranking-footer-row { display: flex; justify-content: space-between; align-items: center; gap: calc(var(--beer-unit) * 2); }
 .beer-ranking-footer-meta { display: flex; align-items: center; gap: calc(var(--beer-unit) * 1.6); flex: none; }
 .beer-ranking-updated { display: inline-flex; align-items: center; gap: calc(var(--beer-unit) * .7); font-size: calc(var(--beer-unit) * 1.7); font-weight: 550; color: #f1d6a4; white-space: nowrap; }
@@ -104,7 +107,7 @@
 .beer-ranking-small-day { flex: 1; display: flex; align-items: center; justify-content: center; gap: .25em; font-size: calc(var(--beer-unit) * 12); font-weight: 900; letter-spacing: -.07em; color: #e6c27b09; }
 .beer-ranking-empty { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; padding: calc(var(--beer-unit) * 7); }
 .beer-ranking-empty h2 { font-size: calc(var(--beer-unit) * 4.4); margin: calc(var(--beer-unit) * 5) 0 calc(var(--beer-unit) * 1.7); }
-.beer-ranking-empty p { max-width: calc(var(--beer-unit) * 57); font-size: calc(var(--beer-unit) * 2.8); color: #b9c6bb; margin: 0; }
+.beer-ranking-empty p { max-width: calc(var(--beer-unit) * 57); font-size: calc(var(--beer-unit) * 2.8); color: var(--lager-muted); margin: 0; }
 .beer-ranking-empty-podium { display: flex; align-items: flex-end; justify-content: center; gap: calc(var(--beer-unit) * .8); height: calc(var(--beer-unit) * 14); width: calc(var(--beer-unit) * 20); }
 .beer-ranking-empty-podium i { width: 28%; height: 55%; border: 1px solid #b8cfc160; border-radius: calc(var(--beer-unit) * .7) calc(var(--beer-unit) * .7) 0 0; background: linear-gradient(#a4bdbb55, #8fa59408); }
 .beer-ranking-empty-podium i:nth-child(2) { height: 90%; border-color: #e5b84e90; background: linear-gradient(#e9b64266, #ac771008); }
