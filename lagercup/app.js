@@ -1,4 +1,5 @@
 import { TEAM_IDS, PHASES, STATUS, escapeHtml as esc, safeImageUrl, safeColor, teamById, matchNames, orderedMatches, courtMatch, publicSnapshot, playerProgress, lineupCategories, validateLineup, roundState, roundPairs, availableLineupPlayers, playerWithdrawn, roundCategories, courtLineupState, matchLineupState, validateRoundLineup, canPreserveLineupDraft, scoreWinner, eventDates, matchTime, toLocalInput, fromLocalInput } from './model.js';
+import { createScreenAwake } from './screen-awake.js';
 
 const config = Object.freeze({ supabaseUrl: 'https://lkqtgptebkgfwguykxhv.supabase.co', publishableKey: 'sb_publishable_zcX8te5g99p0bA12xy_E-A_MTyNpJNx', slug: 'lagercup-2026', ...(window.LAGERCUP_CONFIG || {}) });
 const SESSION_KEY = 'ilha-admin-supabase-session';
@@ -811,6 +812,26 @@ function showTvControls() {
 if (tvMode) {
   document.body.classList.add('tv-mode');
   $('tvControls').hidden = false;
+  $('tvAwakeStatus').hidden = false;
+  const awake = createScreenAwake({ onChange: ({ status }) => {
+    const labels = { off: 'Descanso permitido', unsupported: 'Tela ativa indisponível nesta TV', requesting: 'Ativando tela…', active: 'Tela ativa', paused: 'Tela ativa pausada', blocked: 'Tela ativa não autorizada' };
+    $('tvAwakeStatus').textContent = labels[status];
+    $('tvAwakeStatus').dataset.state = status;
+    $('screenAwakeButton').textContent = status === 'active' ? 'Permitir descanso' : status === 'unsupported' ? 'Ajuda: tela ligada' : 'Manter tela ligada';
+    $('screenAwakeButton').disabled = status === 'requesting';
+  } });
+  $('screenAwakeButton').addEventListener('click', async () => {
+    if (awake.status === 'unsupported') {
+      notify('Este navegador não permite manter a tela ligada pelo site. Desative o descanso ou a economia de energia nas configurações da TV.');
+      return;
+    }
+    if (awake.status === 'active') await awake.setEnabled(false);
+    else {
+      await awake.setEnabled(true);
+      if (awake.status === 'blocked') notify('O navegador não autorizou manter a tela ligada. Confira as permissões e a economia de energia da TV.');
+    }
+  });
+  void awake.setEnabled(true);
   ['pointermove', 'pointerdown', 'keydown'].forEach((name) => window.addEventListener(name, showTvControls, { passive: true }));
   $('fullscreenButton').addEventListener('click', async () => {
     try { if (document.fullscreenElement) await document.exitFullscreen(); else await document.documentElement.requestFullscreen(); } catch { notify('Use a opção de tela cheia do navegador neste dispositivo.'); }
