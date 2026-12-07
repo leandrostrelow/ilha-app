@@ -43,7 +43,7 @@ test('empates mantêm a posição do servidor, nomes são escapados e páginas p
 });
 test('estados vazios e indisponíveis são explícitos sem dados guardados', () => {
   assert.match(ranking.render(ranking.normalize(payload([]), day)), /Nenhuma cerveja lançada/);
-  assert.match(ranking.render(ranking.normalize(payload([]), day)), /<h1 class="beer-ranking-title beer-ranking-lager-title"><img[^>]*alt="Lager Cup"[^>]*><span>REI DO MALTE<\/span><\/h1>/);
+  assert.match(ranking.render(ranking.normalize(payload([]), day)), /<h1[^>]*><img[^>]*src="\/menu\/assets\/beer-score-gold-2026\.png"[^>]*alt="BEER SCORE"[^>]*><\/h1>/);
   assert.match(ranking.render(null, 0, 'disabled'), /BEER SCORE desativado/);
   assert.match(ranking.render(null, 0, 'unavailable'), /Reconectando/);
   assert.doesNotMatch(ranking.render(null, 0, 'unavailable'), /beer-ranking-entry/);
