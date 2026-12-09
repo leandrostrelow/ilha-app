@@ -1,7 +1,7 @@
 (function () {
   'use strict';
   const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-  const canAdjustAmount = invoice => !invoice.supersededAt && !invoice.paidAt && Number(invoice.amount) > 0 &&
+  const canAdjustAmount = invoice => Boolean(invoice) && !invoice.supersededAt && !invoice.paidAt && !invoice.receivedOn && Number(invoice.amount) > 0 &&
     ['ABERTA','AGUARDANDO','VENCIDA'].includes(invoice.status) && ['PENDING','OVERDUE'].includes(invoice.providerStatus);
   const canCloseFailed = invoice => !invoice.supersededAt && !invoice.paidAt && invoice.status === 'ABERTA' && invoice.providerStatus === 'FAILED';
   const canReceiveClosed = invoice => !invoice.supersededAt && !invoice.paidAt && Number(invoice.amount)>0 && invoice.status==='CANCELADA' && invoice.providerStatus==='CANCELLED';
@@ -98,5 +98,59 @@
       finally {busy=false;host.querySelectorAll('input,select,textarea,button').forEach(el=>el.disabled=false);field('confirm').checked=false;}
     };
   }
-  window.IlhaMonthlyReconciliation={mount,payload};
+  function openAmount(config, target) {
+    if (!config.canWrite || !canAdjustAmount(target)) throw new Error('Esta fatura não permite edição de valor. Confira a situação atual e sua permissão financeira.');
+    if (document.querySelector('[data-invoice-amount-dialog]')) return;
+    // Keep identity, original value and due date fixed throughout confirmation/retries.
+    const invoice = {...target};
+    const dialog = document.createElement('dialog');
+    dialog.className = 'overdue-action-dialog';
+    dialog.setAttribute('data-invoice-amount-dialog', '');
+    dialog.setAttribute('aria-labelledby', 'invoiceAmountTitle');
+    dialog.innerHTML = '<form><h2 id="invoiceAmountTitle">Editar valor da fatura</h2><p><strong>'+esc(config.clientName)+'</strong></p>'+
+      '<p>'+esc(config.summary(invoice))+'</p><p>Valor atual: <strong>'+esc(config.money(invoice.amount))+'</strong></p>'+
+      '<p>Altere primeiro o plano ou a mensalidade no cadastro e salve. O novo valor desta fatura deve corresponder ao total salvo, incluindo os dependentes.</p>'+
+      '<p>O vencimento e a mesma cobrança serão mantidos no Ilha e no Asaas. Nenhum pagamento será registrado.</p>'+
+      '<label>Novo valor total (R$)<input name="amount" type="number" min="0.01" step="0.01" required></label>'+
+      '<label>Motivo da alteração<textarea name="reason" required minlength="10" maxlength="400"></textarea></label>'+
+      '<label><input name="confirmed" type="checkbox" required> Confirmo a alteração somente desta fatura, sem registrar pagamento.</label>'+
+      '<p role="status" aria-live="polite"></p><div class="overdue-action-buttons"><button type="button" class="ghost-btn" data-close>Cancelar</button><button type="submit" class="primary-btn">Salvar valor</button></div></form>';
+    document.body.append(dialog);
+    const form = dialog.querySelector('form'), status = dialog.querySelector('[role="status"]');
+    const save = form.querySelector('[type="submit"]');
+    const suggested = Number(config.suggestedAmount);
+    form.elements.amount.value = Number.isFinite(suggested) && suggested > 0 ? suggested.toFixed(2) : Number(invoice.amount).toFixed(2);
+    let busy = false, request = null;
+    const close = () => { if (!busy) { dialog.close(); dialog.remove(); } };
+    dialog.querySelector('[data-close]').addEventListener('click', close);
+    dialog.addEventListener('cancel', event => { event.preventDefault(); close(); });
+    dialog.addEventListener('keydown', event => { if (['Tab','Escape'].includes(event.key)) event.stopPropagation(); });
+    form.addEventListener('input', event => { if (!request && event.target !== form.elements.confirmed) form.elements.confirmed.checked = false; });
+    form.addEventListener('submit', async event => {
+      event.preventDefault();
+      if (busy || !form.reportValidity()) return;
+      try {
+        request = request || payload({action:'adjust_amount', invoiceId:invoice.id, newAmount:form.elements.amount.value,
+          reason:form.elements.reason.value, confirmed:form.elements.confirmed.checked}, {...config, invoices:[invoice]});
+        busy = true;
+        form.querySelectorAll('input,textarea,button').forEach(field => { field.disabled = true; });
+        status.textContent = 'Conferindo e atualizando o valor no Ilha e no Asaas…';
+        const result = await config.send(request);
+        if (result.state !== 'COMPLETED') throw new Error('A correção ainda não foi confirmada.');
+      } catch (error) {
+        status.textContent = (error.message || 'Não foi possível confirmar a correção.') + (request ? ' Confira a situação antes de repetir. Tentar novamente mantém os mesmos dados e a mesma cobrança.' : '');
+        save.textContent = request ? 'Tentar novamente' : 'Salvar valor';
+        return;
+      } finally {
+        busy = false;
+        form.querySelectorAll('button').forEach(button => { button.disabled = false; });
+      }
+      close();
+      config.notify('Valor corrigido no Ilha e no Asaas. Vencimento e histórico preservados.');
+      try { await config.changed(); } catch (_) { config.notify('O valor foi salvo. Recarregue a ficha para atualizar a exibição.'); }
+    });
+    dialog.showModal();
+    form.elements.amount.focus();
+  }
+  window.IlhaMonthlyReconciliation={mount,payload,canAdjustAmount,openAmount};
 })();

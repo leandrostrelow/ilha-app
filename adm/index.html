@@ -35979,10 +35979,10 @@ const colors = tournamentArtPalette({
       providerError.hidden = !managed || !invoice.lastPaymentError;
       providerError.textContent = managed && invoice.lastPaymentError ? 'Última falha: ' + invoice.lastPaymentError : '';
       $('clientInvoiceProviderActions').innerHTML = (managed && clientInvoiceHasUsablePix(invoice)
-        ? '<button class="small-btn" type="button" data-client-invoice-pix="' + escapeHtml(invoice.id || '') + '">Copiar Pix</button>' : '') + invoiceReceiptButton(invoice);
+        ? '<button class="small-btn" type="button" data-client-invoice-pix="' + escapeHtml(invoice.id || '') + '">Copiar Pix</button>' : '') + invoiceReceiptButton(invoice) + invoiceAmountButton(invoice);
       if (editorSummary) editorSummary.textContent = managed ? 'Editar observação da fatura do Asaas' : 'Adicionar registro manual (sem Pix automático)';
       if (editorCopy) editorCopy.textContent = managed
-        ? 'Esta cobrança já é gerenciada pelo Asaas. Aqui você pode alterar somente a observação; valor, vencimento e status continuam protegidos.'
+        ? 'Aqui você pode alterar somente a observação. Para ajustar uma fatura em aberto ao cadastro salvo, use Editar valor. Vencimento e status continuam protegidos.'
         : 'Use somente para registrar uma cobrança antiga ou recebida fora do Asaas. Esta opção não cria Pix e não envia cobrança ao aluno.';
       $('clientInvoiceSaveBtn').textContent = managed ? 'Salvar observação' : 'Salvar registro manual';
     }
@@ -36047,7 +36047,7 @@ const colors = tournamentArtPalette({
           ? '<div class="client-invoice-provider-state"><strong>' + escapeHtml(monthlyBillingMethodLabel(manualMethod)) + '</strong><span>' + (String(invoice.status || '').toUpperCase() === 'PAGA' ? 'Recebimento confirmado manualmente pelo clube.' : 'Aguardando o pagamento e a confirmação manual no ADM.') + '</span></div>' : '';
         const historicalOwner = String(invoice.clientId) !== String(client.id) ? familyClientById(invoice.clientId) : null;
         const historicalLabel = historicalOwner ? '<div class="muted">Histórico anterior de ' + escapeHtml(historicalOwner.name) + ' · registro original preservado</div>' : '';
-        manualDetail += historicalLabel + invoiceReceiptButton(invoice) + (invoice.status === 'CANCELADA' && String(invoice.notes || '').includes('Suspensão de inscrição:') && canUseClubPermission('finance.write') && canUseClubPermission('clients.write') && canUseClubPermission('classes') ? '<button type="button" class="small-btn" data-invoice-suspension-review="' + escapeHtml(invoice.id) + '">Conferir suspensão</button>' : '');
+        manualDetail += historicalLabel + invoiceReceiptButton(invoice) + invoiceAmountButton(invoice) + (invoice.status === 'CANCELADA' && String(invoice.notes || '').includes('Suspensão de inscrição:') && canUseClubPermission('finance.write') && canUseClubPermission('clients.write') && canUseClubPermission('classes') ? '<button type="button" class="small-btn" data-invoice-suspension-review="' + escapeHtml(invoice.id) + '">Conferir suspensão</button>' : '');
         return '<article class="ops-list-card"><div class="ops-list-main"><div><strong>' + escapeHtml(invoiceMonthLabel(invoice.invoiceMonth)) + '</strong><div class="muted">' + escapeHtml(invoice.planName || invoice.description || 'Mensalidade') + ' | vence ' + escapeHtml(invoice.dueDate ? financeDateLabel(invoice.dueDate) : 'a definir') + '</div></div><div class="ops-meta">' + statusPill(invoice.status) + (manualMethod ? '<span class="ops-pill">' + escapeHtml(monthlyBillingMethodLabel(manualMethod)) + '</span>' : '') + (invoice.familyBilling ? '<span class="ops-pill good">Conta familiar</span>' : '') + '<span class="finance-total">' + money(invoice.amount) + '</span></div></div>' + providerDetail + manualDetail + (invoice.notes ? '<div class="muted" style="margin-top:8px">' + escapeHtml(invoice.notes) + '</div>' : '') + renderFamilyInvoiceItems(invoice) + '</article>';
       }).join('') : '<div class="lesson-empty-state">Nenhuma fatura criada para este aluno.</div>';
       fillClientInvoiceDefaults(client);
@@ -48718,18 +48718,7 @@ const colors = tournamentArtPalette({
         await sendMonthlyReceiptBatch({ action: 'reconcile_months', sourceId: source.id, targetId: invoice.id, amount: Number(invoice.amount), sourceMonth: source.invoiceMonth, targetMonth: invoice.invoiceMonth, sourcePaidOn: sourcePaidOn, clubPaidOn: clubPaidOn.trim(), clubDueDate: clubDueDate.trim(), reason: reason.trim() });
         await loadOpsData(true); await operationalDashboard.refresh(); toast('Competências conciliadas, sem duplicar recebimentos.'); return;
       }
-      if (action === 'amount') {
-        if (!invoiceIsProviderManaged(invoice)) throw new Error('Esta correção é destinada a cobranças Pix emitidas no Asaas.');
-        const value = window.prompt('Corrigir o valor desta fatura conforme a composição atual do cadastro. Informe o total correto em reais. O vencimento será preservado.', String(invoice.amount));
-        if (value === null) return;
-        const newAmount = Number(value.replace(',', '.'));
-        if (!Number.isFinite(newAmount) || newAmount <= 0 || newAmount === Number(invoice.amount)) throw new Error('Informe um novo valor positivo.');
-        const reason = window.prompt('Informe o motivo da correção (mínimo de 10 caracteres):');
-        if (reason === null) return;
-        if (!window.confirm('Corrigir somente esta fatura de ' + money(invoice.amount) + ' para ' + money(newAmount) + '?\n' + invoiceMonthLabel(invoice.invoiceMonth) + ' · vence ' + financeDateLabel(invoice.dueDate) + '\nA composição deve corresponder ao cadastro atual. Nenhum pagamento será registrado.')) return;
-        await sendMonthlyReceiptBatch({ action: 'adjust_amount', invoiceId: invoice.id, expectedAmount: Number(invoice.amount), newAmount: newAmount, invoiceMonth: invoice.invoiceMonth, oldDueDate: invoice.dueDate, reason: reason.trim() });
-        await loadOpsData(true); await operationalDashboard.refresh(); toast('Valor corrigido no Asaas e no financeiro. Histórico preservado.'); return;
-      }
+      if (action === 'amount') { await openInvoiceAmountEditor(invoice.id); return; }
       if (action === 'receipt') { confirmManualMonthlyPayment(invoice.id); $('invoiceReceiptDate').value = ''; return; }
       if (action === 'suspend') { await openDashboardSuspension(invoice); return; }
       if (action !== 'remind') return;
@@ -48765,6 +48754,33 @@ const colors = tournamentArtPalette({
     function invoiceReceiptButton(invoice) {
       return canUseClubPermission('finance.write') && invoiceCanReceiveManually(invoice)
         ? '<button class="primary-btn small-btn" type="button" data-monthly-billing-confirm-manual="' + escapeHtml(invoice.id) + '">Registrar pagamento</button>' : '';
+    }
+
+    function invoiceAmountButton(invoice) {
+      return canUseClubPermission('finance.write') && !isAdminDemoMode() && window.IlhaMonthlyReconciliation && window.IlhaMonthlyReconciliation.canAdjustAmount(invoice) && invoiceIsProviderManaged(invoice)
+        ? '<button class="primary-btn small-btn" type="button" data-invoice-edit-amount="' + escapeHtml(invoice.id) + '">Editar valor</button>' : '';
+    }
+
+    async function openInvoiceAmountEditor(invoiceId) {
+      requireClubPermission('finance.write');
+      if (isAdminDemoMode()) throw new Error('A demonstração não altera cobranças reais.');
+      await loadOpsData(true);
+      const invoice = opsData.paymentInvoices.find(function (item) { return item.id === invoiceId; });
+      if (!invoice || !invoiceIsProviderManaged(invoice)) throw new Error('Selecione uma fatura Asaas em aberto.');
+      const client = findClientByKey(invoice.clientId);
+      if (!client) throw new Error('Cadastro não encontrado. Recarregue a ficha.');
+      window.IlhaMonthlyReconciliation.openAmount({
+        canWrite: canUseClubPermission('finance.write'), clientName: client.name,
+        suggestedAmount: billingAccountComposition(client).total, money: money,
+        summary: function (item) { return invoiceMonthLabel(item.invoiceMonth) + ' · Vencimento ' + financeDateLabel(item.dueDate); },
+        send: sendMonthlyReceiptBatch, notify: toast,
+        changed: async function () {
+          await loadOpsData(true); opsState.monthlyBillingLoaded = false;
+          const selected = findClientByKey(opsState.selectedClientId);
+          if (selected && $('clientModal').classList.contains('show')) renderClientInvoices(familyClientById(familyContextForClient(selected).responsibleId) || selected);
+          await operationalDashboard.refresh();
+        }
+      }, invoice);
     }
 
     function closeInvoiceReceipt() {
@@ -52865,6 +52881,8 @@ const colors = tournamentArtPalette({
           if (invoice) openDashboardSuspension(invoice).catch(reportActionError);
           return;
         }
+        const amountBtn = event.target.closest('[data-invoice-edit-amount]');
+        if (amountBtn) { openInvoiceAmountEditor(amountBtn.dataset.invoiceEditAmount).catch(reportActionError); return; }
         const receiptBtn = event.target.closest('[data-monthly-billing-confirm-manual]');
         if (receiptBtn) { confirmManualMonthlyPayment(receiptBtn.dataset.monthlyBillingConfirmManual); return; }
         const invoicePixBtn = event.target.closest('[data-client-invoice-pix]');
