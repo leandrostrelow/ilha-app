@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="pt-BR"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0a2e2a">
+<meta name="robots" content="noindex">
+<title>Ilha Tênis Legado 3D • Tour do clube</title>
+<meta name="description" content="Explore o Ilha Tênis Colatina em terceira pessoa. Do Ilha Bar ao saibro e à quadra azul, três paradas no universo do Legado.">
+<link rel="stylesheet" href="/legado3d/tour.css">
+<link rel="icon" href="/games/assets/ilha-legado-icon-192-v2.png">
+</head><body>
+<canvas id="mundo" tabindex="0" aria-label="Passeio 3D. Use WASD ou as setas para caminhar. Arraste para olhar ao redor."></canvas>
+<div id="interface" hidden>
+  <div class="topo">
+    <button type="button" id="objetivo" class="vidro" aria-label="Abrir roteiro"><span class="selo"><svg viewBox="0 0 36 36"><path d="M18 2 33 18 18 34 3 18Z" fill="none" stroke="currentColor" stroke-width="2.2"/><path d="m18 10 7 8-7 8-7-8Z" fill="currentColor"/></svg></span><span><small id="progresso">TOUR DO CLUBE · 0/3</small><strong id="missao">Encontre o Felipe</strong></span></button>
+    <div class="botoes">
+      <button type="button" id="luz" class="vidro redondo" aria-label="Alternar dia e pôr do sol" title="Alternar luz"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 1v3m0 16v3M1 12h3m16 0h3M4 4l2 2m12 12 2 2M4 20l2-2M18 6l2-2"/></svg></button>
+      <button type="button" id="menu" class="vidro redondo" aria-label="Mapa e controles" title="Mapa e controles (M)"><svg viewBox="0 0 24 24"><path d="M3 5 9 3l6 3 6-2v15l-6 2-6-3-6 2ZM9 3v15M15 6v15"/></svg></button>
+    </div>
+  </div>
+  <div id="destino"><span id="metros"></span><i></i></div>
+  <button type="button" id="mapa" aria-label="Abrir mapa do clube"><canvas id="radar" width="300" height="300"></canvas></button>
+  <div id="dica" class="vidro"><span class="pc"><b>W A S D</b> Mover　 <b>Shift</b> Correr　 <b>Arraste</b> Girar câmera</span><span class="touch">Use o controle para andar<br>Arraste a tela para olhar</span></div>
+  <div id="joy" class="touch"><i></i></div>
+  <button type="button" class="vidro" id="ir"><svg viewBox="0 0 24 24"><path d="m4 10 16-6-6 16-3-7Z"/></svg><span>Ir até lá</span></button>
+  <section id="fala" class="vidro" hidden aria-live="polite"><div><small></small><p></p></div><button type="button" id="seguir">Continuar</button></section>
+</div>
+<dialog id="roteiro" class="vidro">
+  <form method="dialog"><button type="submit" aria-label="Fechar" class="fechar">×</button></form>
+  <small>ILHA TÊNIS LEGADO &nbsp; / &nbsp; 3D</small><h1>Tour do clube</h1>
+  <div id="paradas"></div>
+  <p class="pc">Use WASD ou as setas para andar e Shift para correr. Arraste para girar a câmera ou clique no chão para ir até lá. A tecla M abre o mapa.</p>
+  <p class="touch">Use o controle para andar. Arraste a tela para olhar ao redor ou toque no chão para caminhar até lá.</p>
+  <div class="rodape"><button type="button" id="reiniciar">Reiniciar tour</button><button type="button" id="voltar">Voltar ao clube</button></div>
+</dialog>
+<main id="carga">
+  <div class="marca">ILHA TÊNIS<br><em>LEGADO</em></div>
+  <p id="estado" role="status">Preparando o clube…</p>
+  <noscript>Ative o JavaScript para iniciar o tour.</noscript>
+  <button type="button" id="tentar" hidden>Recarregar</button>
+</main>
+<script type="module" src="/legado3d/tour.js"></script>
+</body></html>
