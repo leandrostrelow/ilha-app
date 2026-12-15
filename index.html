@@ -2048,9 +2048,11 @@
       line-height: 1.45;
     }
 
-    .plan-cancel-btn {
-      border-color: #efb3b8 !important;
-      color: #a62f39 !important;
+    .plan-contact-actions .plan-actions > a {
+      flex: 1 1 240px;
+      min-height: 48px;
+      padding: 12px 14px;
+      text-align: center;
     }
 
     .plan-status-grid {
@@ -7121,11 +7123,26 @@
       }
     }
 
-    function whatsappPlanChangeUrl() {
+    function whatsappPlanRequestUrl(request) {
       const name = client && client.full_name ? client.full_name : 'Aluno Ilha';
-      const planName = currentClientPlanName() || 'sem plano definido';
-      const message = 'Olá, sou ' + name + '. Quero conversar sobre alterar meu plano atual: ' + planName + '.';
-      return 'https://wa.me/5527992963984?text=' + encodeURIComponent(message);
+      const familyPayer = hasCurrentFamilyAccount() && String(client && client.client_type || '') === 'responsavel';
+      const planName = familyPayer ? '' : currentClientPlanName();
+      const subject = familyPayer ? 'de um membro da minha conta familiar' : 'do meu plano';
+      const message = 'Olá, sou ' + name + '. Gostaria de solicitar ' +
+        (request === 'cancel' ? 'o cancelamento da mensalidade ' + subject : 'a mudança ' + (familyPayer ? 'do plano de um membro da minha conta familiar' : 'do meu plano atual')) +
+        ' no clube Ilha Tênis.' + (planName ? ' Plano atual: ' + planName + '.' : '');
+      return 'https://wa.me/5527995312150?text=' + encodeURIComponent(message);
+    }
+
+    function renderPlanContactActions() {
+      return '<section class="plan-card plan-contact-actions" aria-labelledby="planContactTitle">' +
+        '<div><h3 id="planContactTitle">Solicitações sobre o plano</h3>' +
+        '<p class="muted">Envie sua solicitação pelo WhatsApp. A equipe do clube confirma as alterações.</p></div>' +
+        '<div class="plan-actions">' +
+          '<a class="primary-btn" href="' + escapeHtml(whatsappPlanRequestUrl('cancel')) + '" target="_blank" rel="noopener noreferrer">Solicitar cancelamento</a>' +
+          '<a class="primary-btn" href="' + escapeHtml(whatsappPlanRequestUrl('change')) + '" target="_blank" rel="noopener noreferrer">Solicitar mudança de plano</a>' +
+        '</div>' +
+      '</section>';
     }
 
     function toast(message) {
@@ -9318,7 +9335,7 @@
 
     function renderPlans() {
       if (hasCurrentFamilyAccount() && String(client && client.client_type || '') === 'responsavel') {
-        $('planGrid').innerHTML = currentFamilyAccountHtml() + '<p class="muted">Você é o responsável financeiro. Os planos e as aulas pertencem aos dependentes e podem ser consultados na aba Família.</p>';
+        $('planGrid').innerHTML = currentFamilyAccountHtml() + '<p class="muted">Você é o responsável financeiro. Os planos e as aulas pertencem aos dependentes e podem ser consultados na aba Família.</p>' + renderPlanContactActions();
         return;
       }
       const planName = currentClientPlanName();
@@ -9337,7 +9354,7 @@
           $('planGrid').innerHTML = '<article class="plan-card empty-plan">' +
             '<div><span class="plan-kicker">Plano informado no cadastro</span><h3>' + escapeHtml(declaredPlanName) + '</h3><p class="muted">A equipe do clube fará a conferência antes de liberar os benefícios.</p></div>' +
             '<span class="pill warn">Aguardando confirmação</span>' +
-          '</article>' + renderPlanCatalog();
+          '</article>' + renderPlanContactActions() + renderPlanCatalog();
           return;
         }
         $('planGrid').innerHTML = '<article class="plan-card empty-plan">' +
@@ -9348,7 +9365,7 @@
           '<div class="plan-actions">' +
             '<button class="ghost-btn" type="button" data-refresh-plan>Atualizar</button>' +
           '</div>' +
-        '</article>' + renderPlanCatalog();
+        '</article>' + renderPlanContactActions() + renderPlanCatalog();
         return;
       }
       const details = [];
@@ -9383,9 +9400,8 @@
         '</div>' : '') +
         '<div class="plan-actions">' +
           '<button class="ghost-btn" type="button" data-refresh-plan>Atualizar</button>' +
-          (!cancellationRequested ? '<button class="ghost-btn plan-cancel-btn" type="button" data-cancel-plan>Cancelar plano</button>' : '') +
         '</div>' +
-      '</article>' + renderPlanCatalog();
+      '</article>' + renderPlanContactActions() + renderPlanCatalog();
     }
 
     function latestPlanRequest(plan) {
@@ -10032,36 +10048,6 @@
       });
     }
 
-    async function requestClientPlanCancellation() {
-      if (!client || !currentClientPlanName() || hasPlanCancellationRequest()) return;
-      const estimatedCancelAt = nextPlanRenewalDate();
-      const confirmed = confirm('Seu plano continuará ativo até ' + formatShortDate(estimatedCancelAt) + '. Ao contratar novamente, será cobrada uma taxa de matrícula de R$ 250,00. Deseja confirmar o cancelamento?');
-      if (!confirmed) return;
-      try {
-        if (demoMode || (session && session.demo)) {
-          client = Object.assign({}, client, {
-            plan_cancellation_requested_at: new Date().toISOString(),
-            plan_cancel_at: estimatedCancelAt,
-            reenrollment_fee_required: true
-          });
-        } else {
-          const result = await rest('rpc/request_my_app_plan_cancellation', {
-            method: 'POST',
-            body: {},
-            prefer: 'return=representation'
-          });
-          const saved = Array.isArray(result) ? result[0] : result;
-          if (!saved || !saved.plan_cancel_at) throw new Error('O servidor não confirmou a data do cancelamento. Tente novamente.');
-          client = Object.assign({}, client, saved);
-        }
-        writeStored(storageKey(FALLBACK_PROFILE_KEY), client);
-        renderAll();
-        toast('Cancelamento agendado para ' + formatShortDate(client.plan_cancel_at) + '.');
-      } catch (error) {
-        toast(error.message || 'Não consegui agendar o cancelamento.');
-      }
-    }
-
     async function saveProfile(event) {
       event.preventDefault();
       const submit = $('profileSubmit');
@@ -10391,11 +10377,6 @@
         const requestBtn = event.target.closest('[data-request-plan]');
         if (requestBtn) {
           runButtonTask(requestBtn, function () { return requestPlanChange(requestBtn.dataset.requestPlan); });
-          return;
-        }
-        const cancelPlanBtn = event.target.closest('[data-cancel-plan]');
-        if (cancelPlanBtn) {
-          runButtonTask(cancelPlanBtn, requestClientPlanCancellation);
           return;
         }
         const refreshPlanBtn = event.target.closest('[data-refresh-plan]');
