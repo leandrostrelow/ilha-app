@@ -64,10 +64,10 @@
     const font = (size, weight = 700) => weight + ' ' + size + 'px Arial, sans-serif';
     const measure = document.createElement('canvas').getContext('2d');
     if (!measure) throw new Error('O navegador não conseguiu montar a conta.');
-    const wrap = (label, size, limit) => {
+    const wrap = (label, size, limit, tolerance = 1.10) => {
       measure.font = font(size);
       // Pequeno ajuste horizontal evita quebrar a unidade da embalagem.
-      if (measure.measureText(label).width <= limit * 1.10) return [label];
+      if (measure.measureText(label).width <= limit * tolerance) return [label];
       const result = [];
       let line = '';
       for (const word of label.replace(/(\d) (ml|kg|l|g)\b/gi, '$1\u00a0$2').split(' ')) {
@@ -84,9 +84,12 @@
     // Manter cada produto com seu valor. Contas extensas continuam em outro
     // segmento da bobina, sem avanço adicional no meio da conta.
     const title = bill.name || bill.location || 'Comanda #' + bill.number;
-    const names = wrap(title, 26, span);
+    const nameSize = 30, productSize = 24, productWidth = span - 138;
+    const titleTop = 138, nameStep = 34, locationStep = 27, columnsStep = 37;
+    const productStep = 28, summaryStep = 30;
+    const names = wrap(title, nameSize, span);
     const location = bill.name && bill.location && bill.name !== bill.location ? bill.location : '';
-    const header = 88 + 29 * names.length + (location ? 23 : 0) + 41;
+    const header = titleTop + nameStep * names.length + (location ? locationStep : 0) + columnsStep;
     const adjusted = bill.discount > 0 || bill.service > 0;
     const summary = [];
     if (adjusted) summary.push(['Subtotal', bill.subtotal]);
@@ -94,12 +97,12 @@
     if (bill.discount) summary.push(['Desconto', -bill.discount]);
     const partial = !bill.paid && bill.received > 0;
     if (partial) summary.push(['Total da conta', bill.total], ['Já recebido', bill.received]);
-    const footer = summary.length * 27 + 88;
+    const footer = summary.length * summaryStep + 122;
     const segments = [{ rows: [], height: header }];
     for (const line of bill.lines) {
       const label = line.name + (line.share ? ' (cota)' : '');
-      const parts = wrap(label, 21, span - 138);
-      const h = parts.length * 24 + 6;
+      const parts = wrap(label, productSize, productWidth, 1.20);
+      const h = parts.length * productStep + 7;
       if (header + h + footer > 1440) throw new Error('Nome muito longo para a bobina. Confira a comanda.');
       let segment = segments.at(-1);
       if (segment.rows.length && segment.height + h + footer > 1440) {
@@ -116,7 +119,7 @@
       canvas.height = Math.ceil((segment.height + (last ? footer : 33)) / 8) * 8;
       const ctx = canvas.getContext('2d', { willReadFrequently: true });
       ctx.imageSmoothingQuality = 'high';
-      ctx.drawImage(logo, left, 16, 162, 56);
+      ctx.drawImage(logo, (width - 244) / 2, 12, 244, 84);
       ctx.globalCompositeOperation = 'source-in';
       ctx.fillStyle = 'black';
       ctx.fillRect(0, 0, width, canvas.height);
@@ -133,27 +136,27 @@
       }
       const rule = y => ctx.fillRect(left, y, span, 2);
       const page = segments.length > 1 ? '  ' + (index + 1) + '/' + segments.length : '';
-      text('CONTA #' + bill.number + page, right, 32, 22, 'right', 222);
-      text(when, right, 60, 21, 'right', 222);
-      rule(81);
-      let y = 88;
+      text('CONTA #' + bill.number + page, left, 115, 22, 'left', span - 199);
+      text(when, right, 115, 21, 'right', 190);
+      rule(132);
+      let y = titleTop;
       for (const name of names) {
-        text(name, width / 2, y + 15, 26, 'center', span);
-        y += 29;
+        text(name, width / 2, y + 16, nameSize, 'center', span);
+        y += nameStep;
       }
       if (location) {
-        text(location, width / 2, y + 12, 21, 'center', span);
-        y += 23;
+        text(location, width / 2, y + 12, 23, 'center', span);
+        y += locationStep;
       }
-      text('QTD', left, y + 19, 17, 'left', 42);
-      text('PRODUTO', left + 49, y + 19, 17, 'left', 150);
-      text('VALOR (R$)', right, y + 19, 17, 'right', 110);
-      rule(y + 34);
-      y += 41;
+      text('QTD', left, y + 16, 18, 'left', 42);
+      text('PRODUTO', left + 49, y + 16, 18, 'left', 150);
+      text('VALOR (R$)', right, y + 16, 18, 'right', 110);
+      rule(y + 30);
+      y += columnsStep;
       for (const row of segment.rows) {
-        text(row.quantity + 'x', left, y + 14, 21, 'left', 41);
-        row.parts.forEach((part, i) => text(part, left + 49, y + 14 + i * 24, 21, 'left', span - 138));
-        text(row.value, right, y + 14, 22, 'right', 84);
+        text(row.quantity + 'x', left, y + 14, 24, 'left', 42);
+        row.parts.forEach((part, i) => text(part, left + 49, y + 14 + i * productStep, productSize, 'left', productWidth));
+        text(row.value, right, y + 14, 26, 'right', 84);
         y += row.h;
       }
       rule(y + 2);
@@ -162,14 +165,14 @@
         return canvas;
       }
       for (const [key, value] of summary) {
-        text(key, left, y + 19, 21, 'left', 210);
-        text(amount(value), right, y + 19, 21, 'right', 176);
-        y += 27;
+        text(key, left, y + 19, 23, 'left', 210);
+        text(amount(value), right, y + 19, 23, 'right', 176);
+        y += summaryStep;
       }
       const label = bill.paid ? 'TOTAL PAGO' : partial ? 'A PAGAR' : 'TOTAL';
-      text(label, left, y + 28, 28, 'left', 185);
-      text('R$ ' + amount(partial ? bill.total - bill.received : bill.total), right, y + 28, 32, 'right', 202);
-      text(demo ? 'DEMONSTRAÇÃO • SEM VALOR' : 'Conferência • Sem valor fiscal', width / 2, y + 63, 18, 'center', span);
+      text(label, width / 2, y + 24, 23, 'center', span);
+      text('R$ ' + amount(partial ? bill.total - bill.received : bill.total), width / 2, y + 63, 50, 'center', span);
+      text(demo ? 'DEMONSTRAÇÃO • SEM VALOR' : 'Conferência • Sem valor fiscal', width / 2, y + 104, 18, 'center', span);
       return canvas;
     });
   }
