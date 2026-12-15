@@ -59,7 +59,7 @@
         '<small>' + count + (count === 1 ? ' venda hoje' : ' vendas hoje') + '</small></span></button>' +
       '<div class="bar-command-unified-footer"><div class="bar-counter-command-actions">' +
         '<button class="bar-counter-command-action" type="button" data-bar-counter-open="fichas"><svg aria-hidden="true"><use href="#bar-icon-plus"></use></svg>Vender fichas</button>' +
-        '<button class="bar-counter-command-action is-history" type="button" data-bar-counter-history-open="fichas" aria-label="Histórico de fichas">Histórico</button></div>' +
+        '<button class="bar-counter-command-action is-history" type="button" data-bar-counter-history-open="fichas" aria-label="Histórico de fichas"><svg aria-hidden="true"><use href="#bar-icon-history"></use></svg>Histórico</button></div>' +
         '<div class="bar-command-unified-side"><b class="bar-command-unified-value">' + total + '</b><small>em fichas hoje</small></div></div></article>';
   }
 
