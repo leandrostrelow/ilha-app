@@ -2,7 +2,7 @@ begin;
 
 create extension if not exists pgtap with schema extensions;
 
-select plan(42);
+select plan(52);
 
 select set_config('request.jwt.claim.sub', '10000000-0000-4000-8000-000000000001', true);
 select set_config('request.jwt.claim.role', 'authenticated', true);
@@ -438,14 +438,111 @@ select throws_ok(
   'a venda não pode ser reeditada depois que a cozinha iniciou o preparo'
 );
 
-select lives_ok(
+-- Somente dados sintéticos da suíte, sempre revertidos pelo rollback.
+grant select on counter_management_state to authenticated;
+create function pg_temp.try_counter_cancel(test_pin text)
+returns jsonb language sql volatile security invoker as $$
+  select public.bar_cancel_counter_sale_with_pin(
+    order_id, 'Cliente desistiu antes da retirada', cancel_expected_at,
+    '75000000-0000-4000-8000-000000000005'::uuid, test_pin
+  ) from pg_temp.counter_management_state
+$$;
+grant execute on function pg_temp.try_counter_cancel(text) to authenticated;
+
+set local role authenticated;
+select throws_ok(
   $$select public.bar_cancel_counter_sale(
     (select order_id from counter_management_state),
-    'Cliente desistiu antes da retirada',
+    'Cancelamento sem senha',
     (select cancel_expected_at from counter_management_state),
     '75000000-0000-4000-8000-000000000005'::uuid
   )$$,
-  'o cancelamento é concluído pela RPC transacional'
+  '42501', null,
+  'a sessão autenticada não consegue usar a RPC antiga sem senha'
+);
+select is(
+  pg_temp.try_counter_cancel('6381') ->> 'code', 'PIN_NOT_CONFIGURED',
+  'nenhuma venda é cancelada enquanto a senha não foi configurada'
+);
+reset role;
+
+insert into private.bar_counter_cancel_secret (singleton, pin_hash)
+values (true, extensions.crypt('6381', extensions.gen_salt('bf', 4)));
+
+select set_config('request.jwt.claim.sub', '10000000-0000-4000-8000-000000000099', true);
+select set_config('request.jwt.claims', '{"sub":"10000000-0000-4000-8000-000000000099","role":"authenticated"}', true);
+set local role authenticated;
+select throws_ok(
+  $$select pg_temp.try_counter_cancel('6381')$$,
+  '42501', null,
+  'a senha correta não substitui a permissão de comandas'
+);
+reset role;
+
+select set_config('request.jwt.claim.sub', '10000000-0000-4000-8000-000000000001', true);
+select set_config(
+  'request.jwt.claims',
+  '{"sub":"10000000-0000-4000-8000-000000000001","role":"authenticated","email":"ci-protected-admin@tests.invalid"}',
+  true
+);
+set local role authenticated;
+select is(
+  array(select pg_temp.try_counter_cancel('5963') ->> 'code' from generate_series(1, 4)),
+  array_fill('INVALID_PIN'::text, array[4]),
+  'as quatro primeiras senhas inválidas falham sem estornar'
+);
+select is(
+  pg_temp.try_counter_cancel('5963') ->> 'code', 'PIN_LOCKED',
+  'a quinta senha inválida bloqueia o operador'
+);
+select is(
+  pg_temp.try_counter_cancel('6381') ->> 'code', 'PIN_LOCKED',
+  'a senha correta não libera o cancelamento durante o bloqueio'
+);
+reset role;
+
+select ok(
+  (select failures = 5 and blocked_until >= now() + interval '5 minutes'
+      and blocked_until <= clock_timestamp() + interval '5 minutes'
+     from private.bar_counter_cancel_attempts
+    where user_id = '10000000-0000-4000-8000-000000000001'::uuid),
+  'o bloqueio de cinco minutos pertence ao operador das tentativas'
+);
+
+select ok(
+  (select status = 'FECHADA' and payment_status = 'PAGO' and total = 62.00
+      and counter_cancelled_at is null
+     from public.bar_orders where id = (select order_id from counter_management_state))
+  and exists (
+    select 1 from public.bar_financial_entries
+     where order_id = (select order_id from counter_management_state)
+       and status = 'RECEBIDO' and amount = 62.00
+  )
+  and not exists (
+    select 1 from public.bar_counter_sale_mutations
+     where order_id = (select order_id from counter_management_state) and action = 'CANCEL'
+  ),
+  'as recusas preservam o pedido, o recebimento e a auditoria'
+);
+
+update private.bar_counter_cancel_attempts
+   set blocked_until = now() - interval '1 second'
+ where user_id = '10000000-0000-4000-8000-000000000001'::uuid;
+
+set local role authenticated;
+select is(
+  pg_temp.try_counter_cancel('6381') ->> 'status', 'CANCELADA',
+  'após expirar o bloqueio a senha correta devolve a venda cancelada'
+);
+reset role;
+
+select ok(
+  not exists (
+    select 1 from private.bar_counter_cancel_attempts
+     where user_id = '10000000-0000-4000-8000-000000000001'::uuid
+       and (failures <> 0 or blocked_until is not null)
+  ),
+  'o sucesso limpa as falhas acumuladas pelo operador'
 );
 
 select ok(
@@ -534,15 +631,12 @@ select ok(
   'a auditoria do cancelamento guarda motivo e transição de estado'
 );
 
-select lives_ok(
-  $$select public.bar_cancel_counter_sale(
-    (select order_id from counter_management_state),
-    'Cliente desistiu antes da retirada',
-    (select cancel_expected_at from counter_management_state),
-    '75000000-0000-4000-8000-000000000005'::uuid
-  )$$,
-  'repetir o mesmo cancelamento com a mesma chave é idempotente'
+set local role authenticated;
+select is(
+  pg_temp.try_counter_cancel('6381') ->> 'status', 'CANCELADA',
+  'repetir o mesmo cancelamento com a mesma chave e senha é idempotente'
 );
+reset role;
 
 select ok(
   (select count(*) = 2
@@ -563,11 +657,12 @@ select ok(
 );
 
 select throws_ok(
-  $$select public.bar_cancel_counter_sale(
+  $$select public.bar_cancel_counter_sale_with_pin(
     (select order_id from counter_management_state),
     'Novo cancelamento indevido',
     (select updated_at from public.bar_orders where id = (select order_id from counter_management_state)),
-    '75000000-0000-4000-8000-000000000006'::uuid
+    '75000000-0000-4000-8000-000000000006'::uuid,
+    '6381'
   )$$,
   '22023',
   'Esta venda já foi cancelada.',
@@ -627,9 +722,19 @@ select ok(
       'public.bar_cancel_counter_sale(uuid,text,timestamp with time zone,uuid)',
       'EXECUTE'
     )
-    and has_function_privilege(
+    and not has_function_privilege(
       'authenticated',
       'public.bar_cancel_counter_sale(uuid,text,timestamp with time zone,uuid)',
+      'EXECUTE'
+    )
+    and not has_function_privilege(
+      'anon',
+      'public.bar_cancel_counter_sale_with_pin(uuid,text,timestamp with time zone,uuid,text)',
+      'EXECUTE'
+    )
+    and has_function_privilege(
+      'authenticated',
+      'public.bar_cancel_counter_sale_with_pin(uuid,text,timestamp with time zone,uuid,text)',
       'EXECUTE'
     )
     and not has_function_privilege(
@@ -653,6 +758,15 @@ select ok(
     and not has_function_privilege('anon', 'public.guard_bar_counter_detail_integrity()', 'EXECUTE')
     and not has_function_privilege('authenticated', 'public.guard_bar_counter_detail_integrity()', 'EXECUTE'),
   'snapshot e guards internos não são endpoints públicos'
+);
+
+select ok(
+  not has_table_privilege('anon', 'private.bar_counter_cancel_secret', 'SELECT')
+    and not has_table_privilege('authenticated', 'private.bar_counter_cancel_secret', 'SELECT')
+    and not has_table_privilege('authenticated', 'private.bar_counter_cancel_secret', 'UPDATE')
+    and not has_table_privilege('authenticated', 'private.bar_counter_cancel_attempts', 'UPDATE')
+    and not has_table_privilege('authenticated', 'private.bar_counter_cancel_attempts', 'DELETE'),
+  'a API não expõe a senha nem permite limpar o bloqueio diretamente'
 );
 
 select * from finish();
