@@ -23,7 +23,22 @@
     return isSale(order) && order.status === 'FECHADA' && order.paymentStatus === 'PAGO' && !order.counterCancelledAt;
   }
 
-  // Nunca emitir pelo carrinho ou pelo catálogo, que podem ter mudado desde o pagamento.
+  function timestamp(date) {
+    const timeZone = 'America/Sao_Paulo';
+    return {
+      date: date.toLocaleDateString('pt-BR', { timeZone }),
+      time: date.toLocaleTimeString('pt-BR', { timeZone, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
+    };
+  }
+
+  function testReceipt(items) {
+    if (!items.length || items.some(item => !item.name?.trim() || !Number.isSafeInteger(item.quantity) || item.quantity < 1)) {
+      throw new Error('Confira os produtos do teste.');
+    }
+    return { number: 'TESTE', ...timestamp(new Date()), items, test: true };
+  }
+
+  // Fichas válidas vêm apenas da venda paga, nunca do carrinho ou do catálogo.
   function receipt(order, rows) {
     if (!paid(order) || !order.id || !order.closedAt || !Number.isFinite(Date.parse(order.closedAt))) {
       throw new Error('Só é possível imprimir fichas de uma venda paga e ativa.');
@@ -35,12 +50,9 @@
       || total !== Math.round(order.total * 100)) {
       throw new Error('Os itens não conferem com a venda. Atualize o histórico antes de imprimir.');
     }
-    const date = new Date(order.closedAt);
-    const timeZone = 'America/Sao_Paulo';
     return {
       id: order.id, number: String(order.commandNumber || order.id.slice(-6)),
-      date: date.toLocaleDateString('pt-BR', { timeZone }),
-      time: date.toLocaleTimeString('pt-BR', { timeZone, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }),
+      ...timestamp(new Date(order.closedAt)),
       method: order.paymentMethod, total, revision: order.counterLastEditedAt || '',
       items: units.map(item => ({ name: item.productName, quantity: item.quantity, id: item.id }))
     };
@@ -58,9 +70,11 @@
         '<div class="bar-command-unified-side"><b class="bar-command-unified-value">' + total + '</b><small>em fichas hoje</small></div></div></article>';
   }
 
-  function show(receiptData, { copy, demo, payment, amount, verify, next }) {
+  function show(receiptData, { copy, demo, payment, amount, verify, next, onTestSent }) {
     const dialog = document.getElementById('barFichasDialog');
     if (dialog.open) return;
+    const test = receiptData.test === true;
+    dialog.classList.toggle('is-test', test);
     const get = name => dialog.querySelector('[data-fichas="' + name + '"]');
     const primary = get('print');
     const alternative = get('system');
@@ -70,13 +84,14 @@
     const batch = {
       number: receiptData.number, date: receiptData.date, time: receiptData.time,
       items: receiptData.items.map(item => ({ name: item.name, quantity: item.quantity })),
-      copy, demo
+      copy: !test && copy, demo: test || demo
     };
     let busy = false;
-    get('heading').textContent = copy ? 'Segunda via' : 'Pagamento registrado';
-    get('meta').textContent = 'Pedido #' + batch.number + ' · ' + batch.date + ' às ' + batch.time;
-    get('amount').textContent = amount;
-    get('payment').textContent = payment;
+    get('heading').textContent = test ? 'Teste de impressão' : copy ? 'Segunda via' : 'Pagamento registrado';
+    get('meta').textContent = test ? 'Fichas sem valor de troca. O teste não registra venda, baixa estoque nem envia pedidos à cozinha.'
+      : 'Pedido #' + batch.number + ' · ' + batch.date + ' às ' + batch.time;
+    get('amount').textContent = test ? '' : amount;
+    get('payment').textContent = test ? '' : payment;
     get('items').replaceChildren(...batch.items.map(item => {
       const li = document.createElement('li');
       const qty = document.createElement('b');
@@ -85,16 +100,16 @@
       return li;
     }));
     get('count').textContent = count + (count === 1 ? ' ficha' : ' fichas');
-    get('next').textContent = copy ? 'Voltar ao histórico' : 'Nova venda';
+    get('next').textContent = test ? 'Voltar' : copy ? 'Voltar ao histórico' : 'Nova venda';
     get('next').onclick = () => {
       if (busy) return;
       dialog.close();
-      if (!copy) next();
+      if (!test && !copy) next();
     };
     get('close').onclick = () => { if (!busy) dialog.close(); };
     dialog.oncancel = event => { if (busy) event.preventDefault(); };
     alternative.hidden = !usb;
-    primary.textContent = copy ? 'Imprimir 2ª via' : 'Imprimir fichas';
+    primary.textContent = test ? 'Imprimir teste' : copy ? 'Imprimir 2ª via' : 'Imprimir fichas';
     get('device').textContent = usb ? 'Knup USB · LABEL-9X20' : 'Impressora do sistema · 58 × 59 mm';
     status.textContent = copy ? 'Confira as fichas anteriores antes de emitir outra via.' :
       (usb ? 'Na primeira impressão, selecione a Knup.' : 'Para imprimir direto na Knup, abra o ADM Bar no Chrome do computador.');
@@ -104,6 +119,7 @@
       if (busy || !dialog.open) return;
       if (batch.copy && !window.confirm('Imprimir segunda via das fichas do pedido #' + batch.number + '? A venda não será cobrada novamente.')) return;
       busy = true;
+      let testSent = false;
       dialog.querySelectorAll('button').forEach(button => { button.disabled = true; });
       status.classList.remove('is-error');
       status.textContent = 'Preparando as fichas…';
@@ -115,20 +131,27 @@
             throw new Error('Venda alterada. Confira o histórico antes de imprimir.');
           }
         });
-        batch.copy = true;
-        status.textContent = useUSB ? 'Fichas enviadas à Knup. Confira a saída.' : 'Confira a impressão antes de emitir outra via.';
+        if (test) {
+          onTestSent();
+          testSent = true;
+          primary.textContent = 'Repetir teste';
+          get('next').textContent = 'Concluir';
+          status.textContent = 'Confira a impressão. O carrinho foi limpo sem registrar venda.';
+        } else {
+          batch.copy = true;
+          status.textContent = useUSB ? 'Fichas enviadas à Knup. Confira a saída.' : 'Confira a impressão antes de emitir outra via.';
+        }
       } catch (error) {
-        if (error.mayHavePrinted) batch.copy = true;
+        if (error.mayHavePrinted && !test) batch.copy = true;
         status.classList.toggle('is-error', error.name !== 'AbortError');
-        status.textContent = error.name === 'AbortError' ? 'Impressão cancelada. O pagamento continua registrado.' :
-          (error.message || 'Falha na impressão.') + ' Não repita a venda.';
+        const cancelled = error.name === 'AbortError';
+        status.textContent = (cancelled ? 'Impressão cancelada.' : error.message || 'Falha na impressão.') +
+          (test ? ' Nenhuma venda registrada.' : cancelled ? ' O pagamento continua registrado.' : ' Não repita a venda.');
       } finally {
         busy = false;
         dialog.querySelectorAll('button').forEach(button => { button.disabled = false; });
-        if (batch.copy) {
-          primary.textContent = 'Imprimir 2ª via';
-          get('next').focus();
-        }
+        if (batch.copy) primary.textContent = 'Imprimir 2ª via';
+        if (testSent || batch.copy) get('next').focus();
       }
     }
     primary.onclick = () => print(usb);
@@ -137,5 +160,5 @@
     primary.focus();
   }
 
-  window.BarFichas = { isSale, paid, receipt, note, encodeNote, maxNote: 500 - marker.length - 1, card, show };
+  window.BarFichas = { isSale, paid, receipt, testReceipt, note, encodeNote, maxNote: 500 - marker.length - 1, card, show };
 })();

@@ -24505,7 +24505,7 @@
             <div class="bar-order-product-grid bar-counter-product-grid" id="barCounterProductGrid" role="listbox" aria-label="Produtos disponíveis no balcão"></div>
           </section>
           <aside class="bar-counter-cart" aria-labelledby="barCounterCartTitle">
-            <div class="bar-counter-cart-head"><div><span>VENDA ATUAL</span><h3 id="barCounterCartTitle">Itens do balcão</h3></div><button type="button" id="barCounterClearBtn">Limpar</button></div>
+            <div class="bar-counter-cart-head"><div><span>VENDA ATUAL</span><h3 id="barCounterCartTitle">Itens do balcão</h3></div><button type="button" id="barFichasTestBtn" hidden disabled>Testar impressão</button><button type="button" id="barCounterClearBtn">Limpar</button></div>
             <div class="bar-counter-cart-list" id="barCounterCartList"></div>
             <fieldset class="bar-counter-payment"><legend>Forma de pagamento</legend><div class="bar-counter-payment-grid" id="barCounterPaymentMethods">
               <button class="is-selected" type="button" data-bar-counter-payment="PIX" aria-pressed="true">Pix recebido</button>
@@ -24525,7 +24525,7 @@
           </div>
           <div class="bar-counter-history-summary" id="barCounterHistorySummary">Carregando histórico…</div>
           <div class="bar-counter-history-list" id="barCounterHistoryList"></div>
-          <div class="bar-counter-history-footnote"><svg aria-hidden="true"><use href="#admin-icon-receipt"></use></svg><span>“Excluir” cancela a venda e anula o recebimento interno. Itens que ainda não entraram em preparo voltam ao estoque; o registro continua salvo para conferência.</span></div>
+          <div class="bar-counter-history-footnote"><svg aria-hidden="true"><use href="#admin-icon-receipt"></use></svg><span>Excluir retira o valor do caixa. Consulte o registro em Canceladas.</span></div>
         </div>
         <div class="bar-counter-modal-footer" id="barCounterSaleFooter">
           <div><span>Total da venda</span><strong class="has-money-value" id="barCounterCartTotal">R$ 0,00</strong></div>
@@ -24542,6 +24542,7 @@
         <div class="admin-modal-body bar-counter-cancel-body">
           <div class="bar-counter-cancel-warning"><strong>O que o sistema fará</strong><span id="barCounterCancelImpact">Devolverá os produtos ao estoque e marcará o recebimento como cancelado. Em pagamentos por Pix ou cartão, faça também a devolução ao cliente pelo banco ou pela maquininha.</span></div>
           <label class="field" for="barCounterCancelReason"><span>Motivo do cancelamento</span><textarea id="barCounterCancelReason" rows="3" maxlength="500" placeholder="Ex.: produto lançado errado" required></textarea></label>
+          <button type="button" id="barFichasTestReason" hidden>Usar motivo “Teste de impressão”</button>
         </div>
         <div class="modal-actions">
           <button class="ghost-btn" type="button" id="barCounterCancelBackBtn">Voltar</button>
@@ -43628,7 +43629,8 @@ const colors = tournamentArtPalette({
           ? '<button type="button" disabled title="A comida já entrou em preparo; a venda pode ser cancelada, mas essa comida não volta ao estoque.">Edição bloqueada</button>'
           : '<button type="button" data-bar-counter-sale-edit="' + escapeHtml(order.id) + '">Editar venda</button>';
         const printButton = BarFichas.paid(order) ? '<button type="button" data-bar-fichas-copy="' + escapeHtml(order.id) + '">Imprimir 2ª via</button>' : '';
-        const actions = cancelled ? '' : '<div class="bar-counter-history-actions">' + printButton + editButton + '<button type="button" data-bar-counter-sale-cancel="' + escapeHtml(order.id) + '">Excluir venda</button></div>';
+        const removeLabel = opsState.barCounterFichas ? 'Excluir pedido' : 'Excluir venda';
+        const actions = cancelled ? '' : '<div class="bar-counter-history-actions">' + printButton + editButton + '<button type="button" data-bar-counter-sale-cancel="' + escapeHtml(order.id) + '">' + removeLabel + '</button></div>';
         return '<article class="bar-counter-history-row' + (cancelled ? ' is-cancelled' : '') + '">' +
           '<div class="bar-counter-history-copy"><div class="bar-counter-history-heading"><strong>Venda #' + escapeHtml(order.commandNumber || String(order.id).slice(-4)) + '</strong><time>' + escapeHtml(when || 'Horário não informado') + '</time>' + barStatusPill(order.status) + '</div>' +
           '<span class="bar-counter-history-items">' + escapeHtml(itemSummary) + '</span>' +
@@ -43641,13 +43643,13 @@ const colors = tournamentArtPalette({
     function setBarCounterMode(fichas) {
       const changed = opsState.barCounterFichas !== fichas;
       opsState.barCounterFichas = fichas;
-      if (changed) {
+      if (changed || fichas) {
         opsState.barCounterHistorySearch = '';
         opsState.barCounterHistoryPayment = 'TODOS';
-        opsState.barCounterHistoryStatus = 'TODOS';
+        opsState.barCounterHistoryStatus = fichas ? 'FECHADA' : 'TODOS';
         $('barCounterHistorySearch').value = '';
         $('barCounterHistoryPayment').value = 'TODOS';
-        $('barCounterHistoryStatus').value = 'TODOS';
+        $('barCounterHistoryStatus').value = opsState.barCounterHistoryStatus;
       }
       opsState.barCounterHistoryDate = fichas ? barOperationalDateString() : '';
       $('barCounterHistoryDate').value = opsState.barCounterHistoryDate;
@@ -43712,6 +43714,11 @@ const colors = tournamentArtPalette({
       if (!order || String(order.source || '').toUpperCase() !== 'BALCAO' || String(order.status || '').toUpperCase() !== 'FECHADA') return;
       opsState.barCounterCancelOrderId = order.id;
       opsState.barCounterCancelRequestId = '';
+      opsState.barCounterCancelUpdatedAt = order.updatedAt;
+      const fichas = BarFichas.isSale(order);
+      $('barFichasTestReason').hidden = !fichas;
+      $('barCounterCancelTitle').textContent = fichas ? 'Excluir pedido de fichas?' : 'Excluir venda do balcão?';
+      $('barCounterCancelConfirm').textContent = fichas ? 'Excluir pedido e anular recebimento' : 'Cancelar venda e estornar';
       $('barCounterCancelReason').value = '';
       $('barCounterCancelSaleLabel').textContent = 'Venda #' + (order.commandNumber || String(order.id).slice(-4)) + ' · ' + money(Number(order.total || barOrderTotal(order) || 0));
       $('barCounterCancelImpact').textContent = barCounterOrderHasStartedProduction(order)
@@ -43728,6 +43735,7 @@ const colors = tournamentArtPalette({
       $('barCounterCancelModal').setAttribute('aria-hidden', 'true');
       opsState.barCounterCancelOrderId = '';
       opsState.barCounterCancelRequestId = '';
+      opsState.barCounterCancelUpdatedAt = '';
     }
 
     function renderBarCounterSaleModal() {
@@ -43786,6 +43794,8 @@ const colors = tournamentArtPalette({
       $('barCounterCartTotal').textContent = money(barCounterCartTotal());
       $('barCounterCompleteBtn').disabled = !cart.length || opsState.barCounterSaving;
       const editing = Boolean(opsState.barCounterEditingOrderId);
+      $('barFichasTestBtn').hidden = !opsState.barCounterFichas || editing;
+      $('barFichasTestBtn').disabled = !cart.length || opsState.barCounterSaving || Boolean(opsState.barCounterRequestId);
       renderBarCounterHeading();
       const units = cart.reduce((sum, item) => sum + item.quantity, 0);
       const finish = opsState.barCounterFichas ? 'Confirmar recebimento' + (units ? ' · ' + units + (units === 1 ? '\u00a0ficha' : '\u00a0fichas') : '') : 'Finalizar venda';
@@ -43891,6 +43901,32 @@ const colors = tournamentArtPalette({
       opsState.barCounterCart = [];
       opsState.barCounterEditingOrderId = '';
       resetBarCounterRequest();
+    }
+
+    function openBarFichasTest() {
+      if (!opsState.barCounterFichas || opsState.barCounterEditingOrderId || opsState.barCounterSaving
+        || opsState.barCounterRequestId || !opsState.barCounterCart.length || $('barFichasDialog').open) return;
+      try {
+        requireAdminSession();
+        const epoch = adminSessionEpoch;
+        const data = BarFichas.testReceipt(opsState.barCounterCart.map(item => ({
+          name: barProductById(item.productId)?.name, quantity: item.quantity
+        })));
+        BarFichas.show(data, {
+          verify() {
+            requireAdminSession();
+            if (epoch !== adminSessionEpoch) throw new Error('Sessão alterada. Entre novamente.');
+            return data;
+          },
+          onTestSent() {
+            if (epoch !== adminSessionEpoch) return;
+            resetBarCounterSaleFields();
+            renderBarCounterSaleModal();
+          }
+        });
+      } catch (error) {
+        reportActionError(error);
+      }
     }
 
     async function verifiedBarFichasReceipt(orderId) {
@@ -44068,14 +44104,21 @@ const colors = tournamentArtPalette({
         toast('Essa venda não está mais disponível para cancelamento.');
         return;
       }
-      if (!reason) {
-        toast('Informe o motivo para cancelar a venda.');
+      if (opsState.barCounterCancelUpdatedAt && order.updatedAt !== opsState.barCounterCancelUpdatedAt) {
+        closeBarCounterCancelModal(true);
+        toast('Pedido alterado em outro caixa. Confira o histórico antes de excluir.');
+        return;
+      }
+      if (reason.length < 3) {
+        toast('Informe o motivo com pelo menos 3 caracteres.');
         $('barCounterCancelReason').focus();
         return;
       }
       const actionKey = 'counter-sale-cancel:' + String(order.id);
       if (opsState.barCounterSaving || !beginBarAction(actionKey)) return;
+      const epoch = adminSessionEpoch;
       let cancelled = false;
+      let refreshPending = false;
       try {
         requireAdminSession();
         if (!opsState.barCounterCancelRequestId) {
@@ -44084,11 +44127,13 @@ const colors = tournamentArtPalette({
         }
         opsState.barCounterSaving = true;
         $('barCounterCancelConfirm').disabled = true;
+        $('barFichasTestReason').disabled = true;
+        $('barCounterCancelReason').disabled = true;
         if (BarFichas.isSale(order) && !isAdminDemoMode() && !barCanPersist(order.id)) {
           throw new Error('Conecte-se ao caixa para cancelar esta venda.');
         }
         if (barCanPersist(order.id)) {
-          await supabaseRest('rpc/bar_cancel_counter_sale', {
+          const result = await supabaseRest('rpc/bar_cancel_counter_sale', {
             method: 'POST',
             body: {
               p_order_id: order.id,
@@ -44098,8 +44143,22 @@ const colors = tournamentArtPalette({
             },
             prefer: 'return=representation'
           });
-          await loadBarData(true);
-          await loadBarCounterHistoryData(true);
+          if (epoch !== adminSessionEpoch) return;
+          const saved = Array.isArray(result) ? result[0] : result;
+          if (saved?.id !== order.id || saved.status !== 'CANCELADA') {
+            throw new Error('Não foi possível confirmar a exclusão. Confira o histórico antes de tentar novamente.');
+          }
+          const refreshed = await loadBarData(true);
+          const history = await loadBarCounterHistoryData(true);
+          if (epoch !== adminSessionEpoch) return;
+          refreshPending = !refreshed || !history;
+          // Uma leitura simultânea pode ter começado antes do estorno já confirmado.
+          const current = barOrderById(order.id);
+          if (current && current.status !== 'CANCELADA') Object.assign(current, mapBarOrderRow(saved));
+          barItemsForOrder(order.id).forEach(item => { item.status = 'CANCELADO'; });
+          (opsData.barFinance || []).forEach(entry => {
+            if (entry.orderId === order.id) entry.status = 'CANCELADO';
+          });
         } else {
           const now = new Date().toISOString();
           barCounterOrderRevisionItems(order).forEach(function (item) {
@@ -44122,6 +44181,10 @@ const colors = tournamentArtPalette({
         closeBarCounterCancelModal(true);
         renderBarModule();
         renderBarCounterHistoryModal();
+        if (refreshPending) {
+          toast('Venda cancelada. Atualize a tela para conferir o estoque e os totais.');
+          return;
+        }
         toast(productionStarted
           ? 'Venda cancelada. O recebimento foi anulado e comidas já preparadas não voltaram ao estoque.'
           : 'Venda cancelada. Estoque e recebimento interno foram estornados.');
@@ -44130,6 +44193,8 @@ const colors = tournamentArtPalette({
       } finally {
         opsState.barCounterSaving = false;
         $('barCounterCancelConfirm').disabled = false;
+        $('barFichasTestReason').disabled = false;
+        $('barCounterCancelReason').disabled = false;
         finishBarAction(actionKey);
         if (!cancelled) renderBarCounterHistoryModal();
       }
@@ -53659,6 +53724,7 @@ const colors = tournamentArtPalette({
       $('barNewLooseOrderBtn').addEventListener('click', function () { openBarNewOrderModal('loose'); });
       $('barCounterSaleCloseBtn').addEventListener('click', function () { closeBarCounterSaleModal(false); });
       $('barCounterCompleteBtn').addEventListener('click', completeBarCounterSaleAction);
+      $('barFichasTestBtn').addEventListener('click', openBarFichasTest);
       document.querySelectorAll('[data-bar-counter-modal-tab]').forEach(function (button) {
         button.addEventListener('click', function () {
           const view = this.dataset.barCounterModalTab === 'history' ? 'history' : 'sale';
@@ -53711,6 +53777,11 @@ const colors = tournamentArtPalette({
       $('barCounterCancelCloseBtn').addEventListener('click', function () { closeBarCounterCancelModal(false); });
       $('barCounterCancelBackBtn').addEventListener('click', function () { closeBarCounterCancelModal(false); });
       $('barCounterCancelConfirm').addEventListener('click', cancelBarCounterSaleAction);
+      $('barFichasTestReason').addEventListener('click', function () {
+        if (opsState.barCounterSaving || !BarFichas.isSale(barOrderById(opsState.barCounterCancelOrderId))) return;
+        $('barCounterCancelReason').value = 'Teste de impressão';
+        opsState.barCounterCancelRequestId = '';
+      });
       $('barCounterCancelReason').addEventListener('input', function () {
         if (!opsState.barCounterSaving) opsState.barCounterCancelRequestId = '';
       });
