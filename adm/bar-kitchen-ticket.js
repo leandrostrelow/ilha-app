@@ -37,8 +37,8 @@
     if (!measure) throw new Error('O navegador não conseguiu montar o pedido.');
     const status = [demo && 'DEMONSTRAÇÃO', ticket.ready && 'JÁ PRONTO'].filter(Boolean).join(' • ');
     const notice = [ticket.copy === true && '2ª VIA', ticket.amended === true && 'ALTERADO'].filter(Boolean).join(' • ');
-    const noticeTop = status ? 126 : 94;
-    const header = noticeTop + (notice ? 44 : 0) + 8;
+    const noticeTop = status ? 158 : 118;
+    const header = noticeTop + (notice ? 54 : 0) + 10;
     const pages = [{ rows: [], height: header }];
     function add(text, size, divider = false) {
       for (const value of wrap(measure, text, size, span)) {
@@ -57,11 +57,11 @@
 
     const location = clean(ticket.location), name = clean(ticket.name);
     const delivery = clean(ticket.delivery), notes = clean(ticket.notes);
-    if (location) add(location, 32);
-    if (name && name !== location) add(name, location ? 27 : 32);
-    if (delivery && delivery !== location && delivery !== name) add('Entrega · ' + delivery, 25);
-    add(clean(ticket.quantity) + 'x ' + clean(ticket.product), 36, Boolean(location || name || delivery));
-    if (notes) add('Obs. ' + notes, 27, true);
+    if (location) add(location, 44);
+    if (name && name !== location) add(name, location ? 36 : 44);
+    if (delivery && delivery !== location && delivery !== name) add('Entrega · ' + delivery, 34);
+    add(clean(ticket.quantity) + 'x ' + clean(ticket.product), 48, Boolean(location || name || delivery));
+    if (notes) add('Obs. ' + notes, 36, true);
 
     return pages.map((page, index) => {
       const canvas = document.createElement('canvas');
@@ -79,16 +79,16 @@
       }
       const rule = y => ctx.fillRect(left, y, span, 2);
       const part = pages.length > 1 ? ' ' + (index + 1) + '/' + pages.length : '';
-      text('COZINHA' + part, left, 37, 32, 'left', 202);
-      text('#' + ticket.number, right, 36, 54, 'right', span - 210);
-      text(ticket.requested, left, 77, 21, 'left', 202);
-      if (ticket.command) text('Comanda #' + ticket.command, right, 77, 21, 'right', span - 210);
-      if (status) text(status, width / 2, 108, 24, 'center', span);
+      text('COZINHA' + part, left, 46, 40, 'left', 202);
+      text('#' + ticket.number, right, 45, 68, 'right', span - 210);
+      text(ticket.requested, left, 96, 26, 'left', 202);
+      if (ticket.command) text('Comanda #' + ticket.command, right, 96, 26, 'right', span - 210);
+      if (status) text(status, width / 2, 135, 30, 'center', span);
       if (notice) {
         rule(noticeTop);
-        text(notice, width / 2, noticeTop + 22, 32, 'center', span);
+        text(notice, width / 2, noticeTop + 27, 40, 'center', span);
       }
-      rule(header - 8);
+      rule(header - 10);
       for (const row of page.rows) {
         if (row.divider) rule(row.y + 7);
         text(row.value, width / 2, row.y + (row.divider ? 16 : 0) + row.size / 2 + 4, row.size, 'center', span);

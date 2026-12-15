@@ -345,13 +345,29 @@ test('pedido da cozinha imprime uma via de altura variável por cartão e só ap
   await api.printKitchen(ticket, false, () => calls.push('verify'), true);
   assert.deepEqual(calls, ['select', 'open', 'claim', 'verify', 'send', 'release', 'close']);
   assert.equal(writes.length, 1);
-  assert.match(writes[0].toString('latin1'), /^SIZE 104 mm,42 mm[\s\S]*PRINT 1,1\r\nFEED 144\r\n$/);
+  assert.match(writes[0].toString('latin1'), /^SIZE 104 mm,42 mm[\s\S]*PRINT 1,1\r\nFEED 240\r\n$/);
   await api.printKitchen(ticket, false, () => calls.push('verify'), false);
   assert.equal(frame.title, 'Pedido da cozinha #14');
-  assert.match(frame.pageStyle.textContent, /size:58mm 60mm/);
+  assert.match(frame.pageStyle.textContent, /size:58mm 72mm/);
   for (const usb of [true, false]) {
     await assert.rejects(api.printKitchen(ticket, false, () => { throw new Error('Pedido alterado'); }, usb), /Pedido alterado/);
   }
   assert.equal(writes.length, 1);
   assert.equal(calls.filter(c => c === 'dialog').length, 1);
+});
+
+test('avança 30 mm só no último trecho da cozinha e preserva os 18 mm da conta seguinte', async () => {
+  const { api, frame, writes } = setup([424, 288]);
+  for (const [print, dots, lastMm] of [[api.printKitchen, 240, 66], [api.printBill, 144, 54]]) {
+    const start = writes.length;
+    await print({ number: 14 }, false, undefined, true);
+    assert.equal(writes.length, start + 2);
+    assert.doesNotMatch(writes[start].toString('latin1'), /FEED /);
+    const last = writes[start + 1].toString('latin1');
+    assert.equal(last.split('FEED ').length - 1, 1);
+    assert.ok(last.endsWith('PRINT 1,1\r\nFEED ' + dots + '\r\n'));
+    await print({ number: 14 }, false, undefined, false);
+    const sizes = [...frame.pageStyle.textContent.matchAll(/size:58mm (\d+)mm/g)].map(match => Number(match[1]));
+    assert.deepEqual(sizes, [53, lastMm]);
+  }
 });
