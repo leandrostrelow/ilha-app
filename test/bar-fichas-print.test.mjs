@@ -80,6 +80,11 @@ function setup(billHeights) {
   if (billHeights) window.BarBill = {
     draw: () => billHeights.map(height => Object.assign(document.createElement('canvas'), { width: 464, height }))
   };
+  if (billHeights) window.BarKitchenTicket = { draw: (ticket, width) => {
+    assert.equal(width, 464);
+    assert.equal(ticket.number, 14);
+    return window.BarBill.draw();
+  } };
   script.runInNewContext({ document, window, navigator: { usb }, TextEncoder, DOMException, Image: class { decode() {} }, setTimeout() {} });
   return { api: window.BarFichasPrint, device, usb, document, calls, texts, positions, writes, pages, frame };
 }
@@ -331,5 +336,22 @@ test('a impressão do sistema respeita os 58 mm e a conta alterada não sai em n
     await assert.rejects(api.printBill({}, false, () => { throw new Error('Conta alterada'); }, useUSB), /Conta alterada/);
   }
   assert.equal(writes.length, 0);
+  assert.equal(calls.filter(c => c === 'dialog').length, 1);
+});
+
+test('pedido da cozinha imprime uma via de altura variável por cartão e só após conferir a fila', async () => {
+  const { api, calls, frame, writes } = setup([336]);
+  const ticket = { number: 14, quantity: '2' };
+  await api.printKitchen(ticket, false, () => calls.push('verify'), true);
+  assert.deepEqual(calls, ['select', 'open', 'claim', 'verify', 'send', 'release', 'close']);
+  assert.equal(writes.length, 1);
+  assert.match(writes[0].toString('latin1'), /^SIZE 104 mm,42 mm[\s\S]*PRINT 1,1\r\nFEED 144\r\n$/);
+  await api.printKitchen(ticket, false, () => calls.push('verify'), false);
+  assert.equal(frame.title, 'Pedido da cozinha #14');
+  assert.match(frame.pageStyle.textContent, /size:58mm 60mm/);
+  for (const usb of [true, false]) {
+    await assert.rejects(api.printKitchen(ticket, false, () => { throw new Error('Pedido alterado'); }, usb), /Pedido alterado/);
+  }
+  assert.equal(writes.length, 1);
   assert.equal(calls.filter(c => c === 'dialog').length, 1);
 });

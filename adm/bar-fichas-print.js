@@ -1,4 +1,4 @@
-/* Fichas e contas do Ilha Bar. Um único desenho para a Knup via USB e o diálogo do sistema. */
+/* Fichas, contas e pedidos da cozinha do Ilha Bar. Um único desenho para a Knup via USB e o diálogo do sistema. */
 (() => {
   'use strict';
 
@@ -208,17 +208,17 @@
     return async () => ({ total, pages: tickets(batch, await renderer(batch)) });
   }
 
-  async function send(device, endpoint, { pages, total, bill }) {
+  async function send(device, endpoint, { pages, total, variableHeight }) {
     const encode = new TextEncoder();
     const footer = encode.encode('\r\nPRINT 1,1\r\n');
     const feed = encode.encode('FEED ' + extraFeedMm * dotsPerMm + '\r\n');
-    // As fichas têm tamanho fixo e seguem em lotes. Uma conta cresce com os itens.
-    const capacity = bill ? 1 : Math.min(128, total);
+    // As fichas têm tamanho fixo e seguem em lotes. Contas e pedidos têm altura variável.
+    const capacity = variableHeight ? 1 : Math.min(128, total);
     let buffer, offset = 0, count = 0, started = false, header;
     try {
       for (const canvas of pages) {
         const dots = canvas.height;
-        if (!buffer || bill) {
+        if (!buffer || variableHeight) {
           header = encode.encode('SIZE 104 mm,' + (dots / dotsPerMm) + ' mm\r\nGAP 0 mm,0 mm\r\nDIRECTION 1\r\nREFERENCE 0,0\r\nCLS\r\nBITMAP ' + knupLeft + ',0,' + (width / 8) + ',' + dots + ',0,');
           buffer = new Uint8Array((header.length + (width / 8) * dots + footer.length) * capacity + feed.length);
         }
@@ -249,7 +249,7 @@
       }
     } catch (error) {
       if (!started) throw error;
-      const failure = new Error(bill ? 'Envio interrompido. Confira se a conta saiu antes de imprimir novamente.'
+      const failure = new Error(variableHeight ? 'Envio interrompido. Confira se o papel saiu antes de imprimir novamente.'
         : 'Envio interrompido. Confira quais fichas saíram antes de reimprimir.');
       failure.mayHavePrinted = true;
       throw failure;
@@ -310,16 +310,16 @@
   }
 
   async function printInBrowser(createJob, verifySale) {
-    const { pages, bill } = await createJob();
+    const { pages, title, variableHeight } = await createJob();
     const frame = document.createElement('iframe');
-    frame.title = bill ? 'Conta do Ilha Bar' : 'Fichas do Ilha Bar';
+    frame.title = title || 'Fichas do Ilha Bar';
     frame.style.cssText = 'position:fixed;left:-10000px;top:0;width:58mm;height:59mm;border:0';
     document.body.appendChild(frame);
     let checkingSale = false;
     try {
       const doc = frame.contentDocument;
       const style = doc.createElement('style');
-      style.textContent = bill
+      style.textContent = variableHeight
         ? 'body{margin:0}img{display:block;width:58mm;break-inside:avoid}img+img{break-before:page}'
         : '@page{size:58mm 59mm;margin:0}@page ultima{size:58mm ' + (59 + extraFeedMm) + 'mm;margin:0}' +
         'body{margin:0}img{display:block;width:58mm;height:59mm;break-inside:avoid}img+img{break-before:page}img:last-child{page:ultima}';
@@ -327,7 +327,7 @@
       let index = 0;
       for (const canvas of pages) {
         const img = doc.createElement('img');
-        if (bill) {
+        if (variableHeight) {
           const mm = canvas.height / dotsPerMm;
           const page = 'conta' + index;
           const tail = ++index === pages.length ? extraFeedMm : 0;
@@ -362,13 +362,21 @@
     return printInBrowser(ticketJob(batch), verifySale);
   }
 
-  async function printBill(bill, demo, verify, useUSB) {
+  function printSlip(title, draw, verify, useUSB) {
     const print = useUSB ? printOnKnup : printInBrowser;
     return print(async () => {
-      const pages = window.BarBill.draw(bill, await loadLogo(), width, demo);
-      return { pages, total: pages.length, bill: true };
+      const pages = await draw();
+      return { pages, total: pages.length, title, variableHeight: true };
     }, verify);
   }
 
-  window.BarFichasPrint = { supportsUSB, prepareUSB, printUSB, printBrowser, printBill };
+  function printBill(bill, demo, verify, useUSB) {
+    return printSlip('Conta do Ilha Bar', async () => window.BarBill.draw(bill, await loadLogo(), width, demo), verify, useUSB);
+  }
+
+  function printKitchen(ticket, demo, verify, useUSB) {
+    return printSlip('Pedido da cozinha #' + ticket.number, () => window.BarKitchenTicket.draw(ticket, width, demo), verify, useUSB);
+  }
+
+  window.BarFichasPrint = { supportsUSB, prepareUSB, printUSB, printBrowser, printBill, printKitchen };
 })();

@@ -35,7 +35,7 @@ for (const module of ['model.js', 'screen-awake.js']) {
 }
 
 // Keep public pages, lead forms and the administrative module in the same release.
-for (const [page, assets] of [['menu/index.html', ['menu/tv-weather.js', 'menu/beer-ranking.js', 'menu/beer-ranking.css']], ['lagercup/index.html', ['lagercup/app.js', 'lagercup/styles.css']], ['cresol/index.html', ['cresol/app.js', 'cresol/styles.css']], ['day-use/index.html', ['day-use/register.js','day-use/styles.css']], ['aulas.html', ['aulas.js','aulas.css']], ['adm/index.html', ['adm/bar-bill.js','adm/bar-fichas-print.js','adm/leads.js','adm/leads.css','adm/events.js','adm/events.css','adm/day-use.js','adm/day-use.css']], ['eventos/index.html', ['eventos/public.js','eventos/public.css']]]) {
+for (const [page, assets] of [['menu/index.html', ['menu/tv-weather.js', 'menu/beer-ranking.js', 'menu/beer-ranking.css']], ['lagercup/index.html', ['lagercup/app.js', 'lagercup/styles.css']], ['cresol/index.html', ['cresol/app.js', 'cresol/styles.css']], ['day-use/index.html', ['day-use/register.js','day-use/styles.css']], ['aulas.html', ['aulas.js','aulas.css']], ['adm/index.html', ['adm/bar-bill.js','adm/bar-kitchen-log.js','adm/bar-kitchen-ticket.js','adm/bar-fichas-print.js','adm/leads.js','adm/leads.css','adm/events.js','adm/events.css','adm/day-use.js','adm/day-use.css']], ['eventos/index.html', ['eventos/public.js','eventos/public.css']]]) {
   const file = path.join(destination, page);
   let html = await readFile(file, 'utf8');
   for (const asset of assets) {
