@@ -9,7 +9,7 @@ const batch = {
   items: [{ name: 'Heineken', quantity: 3 }, { name: 'Água mineral', quantity: 2 }],
 };
 
-function setup() {
+function setup(billHeights) {
   const calls = [], texts = [], positions = [], writes = [], pages = [];
   const pixels = new Uint8Array(464 * 472 * 4).fill(255);
   pixels[0] = 0;
@@ -18,7 +18,7 @@ function setup() {
     fillRect() {}, beginPath() {}, roundRect() {}, stroke() {}, fill() {}, moveTo() {}, lineTo() {}, arc() {},
     fillText(value, x, y) { texts.push(value); positions.push({ value, x, y }); },
     measureText(value) { return { width: value.length * parseFloat(this.font.split(' ')[1]) * 0.6 }; },
-    getImageData() { return { data: pixels }; },
+    getImageData(x, y, w, h) { return { data: pixels.subarray(0, w * h * 4) }; },
   };
   const device = {
     vendorId: 1046, productId: 20497, opened: false,
@@ -54,8 +54,9 @@ function setup() {
   const frame = {
     style: {}, remove() { calls.push('remove'); },
     contentDocument: {
-      createElement() { return { decode: async () => {} }; },
+      createElement() { return { style: {}, decode: async () => {} }; },
       head: { appendChild(style) {
+        if (billHeights) { frame.pageStyle = style; return; }
         assert.match(style.textContent, /size:58mm 59mm/);
         assert.match(style.textContent, /@page ultima\{size:58mm 77mm;/);
         assert.match(style.textContent, /img:last-child\{page:ultima\}/);
@@ -76,8 +77,11 @@ function setup() {
     body: { appendChild() {} },
   };
   const window = { isSecureContext: true };
+  if (billHeights) window.BarBill = {
+    draw: () => billHeights.map(height => Object.assign(document.createElement('canvas'), { width: 464, height }))
+  };
   script.runInNewContext({ document, window, navigator: { usb }, TextEncoder, DOMException, Image: class { decode() {} }, setTimeout() {} });
-  return { api: window.BarFichasPrint, device, usb, document, calls, texts, positions, writes, pages };
+  return { api: window.BarFichasPrint, device, usb, document, calls, texts, positions, writes, pages, frame };
 }
 
 test('USB da Knup envia cinco fichas em lote único com código, horário e corte manual', async () => {
@@ -305,4 +309,27 @@ test('acesso USB negado não consulta dispositivos e falha de driver não reenvi
   await api.prepareUSB();
   await assert.rejects(api.printUSB(batch), /Outra impressora/);
   assert.deepEqual(calls, ['lookup']);
+});
+
+test('conta e fichas compartilham a Knup, com altura real por trecho e avanço só no fim', async () => {
+  const { api, calls, writes } = setup([424, 288]);
+  await api.printUSB({ ...batch, items: [{ name: 'Café', quantity: 1 }] });
+  await api.printBill({}, false, () => calls.push('verify'), true);
+  assert.equal(calls.filter(c => c === 'select').length, 1);
+  assert.deepEqual(calls.slice(-7), ['open', 'claim', 'verify', 'send', 'send', 'release', 'close']);
+  assert.equal(writes.length, 3);
+  assert.match(writes[1].toString('latin1'), /^SIZE 104 mm,53 mm[\s\S]*BITMAP 156,0,58,424,0,[\s\S]*PRINT 1,1\r\n$/);
+  assert.match(writes[2].toString('latin1'), /^SIZE 104 mm,36 mm[\s\S]*BITMAP 156,0,58,288,0,[\s\S]*PRINT 1,1\r\nFEED 144\r\n$/);
+});
+
+test('a impressão do sistema respeita os 58 mm e a conta alterada não sai em nenhuma via', async () => {
+  const { api, calls, frame, writes } = setup([424]);
+  await api.printBill({}, false, () => calls.push('verify'), false);
+  assert.deepEqual(calls, ['verify', 'dialog', 'remove']);
+  assert.match(frame.pageStyle.textContent, /size:58mm 71mm/);
+  for (const useUSB of [true, false]) {
+    await assert.rejects(api.printBill({}, false, () => { throw new Error('Conta alterada'); }, useUSB), /Conta alterada/);
+  }
+  assert.equal(writes.length, 0);
+  assert.equal(calls.filter(c => c === 'dialog').length, 1);
 });

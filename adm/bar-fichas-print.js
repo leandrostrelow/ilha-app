@@ -1,4 +1,4 @@
-/* Fichas do Ilha Bar. Um único desenho para a Knup via USB e o diálogo do sistema. */
+/* Fichas e contas do Ilha Bar. Um único desenho para a Knup via USB e o diálogo do sistema. */
 (() => {
   'use strict';
 
@@ -97,11 +97,16 @@
     return { name, unit: detail && !name.includes(detail) ? '1 UNIDADE · ' + detail : '1 UNIDADE' };
   }
 
-  async function renderer(batch) {
+  async function loadLogo() {
     const logo = new Image();
     logo.src = '/assets/branding/ilha-bar-logo-dark.png';
     try { await logo.decode(); }
     catch { throw new Error('Não foi possível carregar a logo do Ilha Bar. Confira a conexão.'); }
+    return logo;
+  }
+
+  async function renderer(batch) {
+    const logo = await loadLogo();
     const canvas = document.createElement('canvas');
     canvas.width = width;
     canvas.height = height;
@@ -198,19 +203,26 @@
     }
   }
 
-  async function send(device, endpoint, batch, draw, total) {
+  function ticketJob(batch) {
+    const total = unitCount(batch);
+    return async () => ({ total, pages: tickets(batch, await renderer(batch)) });
+  }
+
+  async function send(device, endpoint, { pages, total, bill }) {
     const encode = new TextEncoder();
-    const header = encode.encode('SIZE 104 mm,59 mm\r\nGAP 0 mm,0 mm\r\nDIRECTION 1\r\nREFERENCE 0,0\r\nCLS\r\nBITMAP ' + knupLeft + ',0,' + (width / 8) + ',' + height + ',0,');
     const footer = encode.encode('\r\nPRINT 1,1\r\n');
     const feed = encode.encode('FEED ' + extraFeedMm * dotsPerMm + '\r\n');
-    const bytes = header.length + (width / 8) * height + footer.length;
-    // Limitar a memória a ~3,4 MiB e enviar lotes pequenos em uma transferência.
-    const chunkBytes = bytes * Math.min(128, total);
-    const buffer = new Uint8Array(chunkBytes + feed.length);
-    let offset = 0, count = 0, started = false;
+    // As fichas têm tamanho fixo e seguem em lotes. Uma conta cresce com os itens.
+    const capacity = bill ? 1 : Math.min(128, total);
+    let buffer, offset = 0, count = 0, started = false, header;
     try {
-      for (const canvas of tickets(batch, draw)) {
-        const pixels = canvas.getContext('2d').getImageData(0, 0, width, height).data;
+      for (const canvas of pages) {
+        const dots = canvas.height;
+        if (!buffer || bill) {
+          header = encode.encode('SIZE 104 mm,' + (dots / dotsPerMm) + ' mm\r\nGAP 0 mm,0 mm\r\nDIRECTION 1\r\nREFERENCE 0,0\r\nCLS\r\nBITMAP ' + knupLeft + ',0,' + (width / 8) + ',' + dots + ',0,');
+          buffer = new Uint8Array((header.length + (width / 8) * dots + footer.length) * capacity + feed.length);
+        }
+        const pixels = canvas.getContext('2d').getImageData(0, 0, width, dots).data;
         buffer.set(header, offset);
         offset += header.length;
         // TSPL recebe oito pixels por byte, bit mais significativo primeiro. 1 = branco.
@@ -228,7 +240,7 @@
           buffer.set(feed, offset);
           offset += feed.length;
         }
-        if (count === total || offset === chunkBytes) {
+        if (count === total || count % capacity === 0) {
           started = true;
           const result = await device.transferOut(endpoint, buffer.subarray(0, offset));
           if (result.status !== 'ok' || result.bytesWritten !== offset) throw new Error('Envio incompleto.');
@@ -237,14 +249,18 @@
       }
     } catch (error) {
       if (!started) throw error;
-      const failure = new Error('Envio interrompido. Confira quais fichas saíram antes de reimprimir.');
+      const failure = new Error(bill ? 'Envio interrompido. Confira se a conta saiu antes de imprimir novamente.'
+        : 'Envio interrompido. Confira quais fichas saíram antes de reimprimir.');
       failure.mayHavePrinted = true;
       throw failure;
     }
   }
 
-  async function printUSB(batch, verifySale) {
-    const total = unitCount(batch);
+  function usbUnavailable(message) {
+    return Object.assign(new Error(message), { usbUnavailable: true });
+  }
+
+  async function printOnKnup(createJob, verifySale) {
     if (!supportsUSB()) throw new Error('Use o Chrome no computador ou a opção de impressão do sistema.');
     watchUSB();
     if (!selected) {
@@ -257,7 +273,7 @@
       try { selected = await navigator.usb.requestDevice({ filters: [printer] }); }
       catch (error) {
         if (error.name === 'NotFoundError') throw new DOMException('Seleção de impressora cancelada.', 'AbortError');
-        throw new Error('Confira a permissão USB da Knup ou use “Outra impressora” com o driver do sistema.');
+        throw usbUnavailable('Confira a permissão USB da Knup ou use “Outra impressora” com o driver do sistema.');
       }
     }
     const device = selected;
@@ -266,12 +282,12 @@
       if (!isKnup(device)) {
         throw new Error('Selecione a impressora Knup LABEL-9X20.');
       }
-      const draw = await renderer(batch);
+      const job = await createJob();
       await device.open();
       if (!device.configuration) await device.selectConfiguration(1);
       const iface = device.configuration.interfaces.find(entry => entry.alternate.interfaceClass === 7);
       const endpoint = iface?.alternate.endpoints.find(e => e.direction === 'out' && e.type === 'bulk');
-      if (!endpoint) throw new Error('A impressora não tem a saída USB esperada para a Knup. Tente “Outra impressora”.');
+      if (!endpoint) throw usbUnavailable('A impressora não tem a saída USB esperada para a Knup. Tente “Outra impressora”.');
       await device.claimInterface(iface.interfaceNumber);
       claimed = iface.interfaceNumber;
       if (verifySale) {
@@ -279,11 +295,11 @@
         await verifySale();
         checkingSale = false;
       }
-      await send(device, endpoint.endpointNumber, batch, draw, total);
+      await send(device, endpoint.endpointNumber, job);
     } catch (error) {
       selected = null;
       if (checkingSale || error.mayHavePrinted || error.name === 'Error') throw error;
-      throw new Error('Knup indisponível. Confira o cabo USB ou use “Outra impressora” com o driver do sistema.');
+      throw usbUnavailable('Knup indisponível. Confira o cabo USB ou use “Outra impressora” com o driver do sistema.');
     } finally {
       try {
         if (claimed !== undefined) await device.releaseInterface(claimed);
@@ -293,22 +309,31 @@
     }
   }
 
-  async function printBrowser(batch, verifySale) {
-    unitCount(batch);
-    const draw = await renderer(batch);
+  async function printInBrowser(createJob, verifySale) {
+    const { pages, bill } = await createJob();
     const frame = document.createElement('iframe');
-    frame.title = 'Fichas do Ilha Bar';
+    frame.title = bill ? 'Conta do Ilha Bar' : 'Fichas do Ilha Bar';
     frame.style.cssText = 'position:fixed;left:-10000px;top:0;width:58mm;height:59mm;border:0';
     document.body.appendChild(frame);
     let checkingSale = false;
     try {
       const doc = frame.contentDocument;
       const style = doc.createElement('style');
-      style.textContent = '@page{size:58mm 59mm;margin:0}@page ultima{size:58mm ' + (59 + extraFeedMm) + 'mm;margin:0}' +
+      style.textContent = bill
+        ? 'body{margin:0}img{display:block;width:58mm;break-inside:avoid}img+img{break-before:page}'
+        : '@page{size:58mm 59mm;margin:0}@page ultima{size:58mm ' + (59 + extraFeedMm) + 'mm;margin:0}' +
         'body{margin:0}img{display:block;width:58mm;height:59mm;break-inside:avoid}img+img{break-before:page}img:last-child{page:ultima}';
       doc.head.appendChild(style);
-      for (const canvas of tickets(batch, draw)) {
+      let index = 0;
+      for (const canvas of pages) {
         const img = doc.createElement('img');
+        if (bill) {
+          const mm = canvas.height / dotsPerMm;
+          const page = 'conta' + index;
+          const tail = ++index === pages.length ? extraFeedMm : 0;
+          style.textContent += '@page ' + page + '{size:58mm ' + (mm + tail) + 'mm;margin:0}';
+          img.style.cssText = 'page:' + page + ';height:' + mm + 'mm';
+        }
         img.src = canvas.toDataURL('image/png');
         doc.body.appendChild(img);
         await img.decode();
@@ -329,5 +354,21 @@
     }
   }
 
-  window.BarFichasPrint = { supportsUSB, prepareUSB, printUSB, printBrowser };
+  async function printUSB(batch, verifySale) {
+    return printOnKnup(ticketJob(batch), verifySale);
+  }
+
+  async function printBrowser(batch, verifySale) {
+    return printInBrowser(ticketJob(batch), verifySale);
+  }
+
+  async function printBill(bill, demo, verify, useUSB) {
+    const print = useUSB ? printOnKnup : printInBrowser;
+    return print(async () => {
+      const pages = window.BarBill.draw(bill, await loadLogo(), width, demo);
+      return { pages, total: pages.length, bill: true };
+    }, verify);
+  }
+
+  window.BarFichasPrint = { supportsUSB, prepareUSB, printUSB, printBrowser, printBill };
 })();
