@@ -150,7 +150,8 @@ test('cancelamento do balcão exige confirmação, usa RPC e preserva trilha aud
 
 test('itens de preparo seguem para produção e itens imediatos saem entregues', () => {
   const completeRpc = latestSqlFunctionSource('bar_complete_counter_sale');
-  const kitchenQueue = functionSource(adminSource, 'barKitchenActivePortionItems');
+  const kitchenQueue = functionSource(adminSource, 'barKitchenItemInQueue');
+  assert.match(functionSource(adminSource, 'barKitchenActivePortionItems'), /barKitchenItemInQueue\(item, barOrderById\(item.orderId\)\)/);
   assert.match(completeRpc, /SOLICITADO/i);
   assert.match(completeRpc, /ENTREGUE/i);
   assert.match(completeRpc, /product_category_key|product_name_key/i);
