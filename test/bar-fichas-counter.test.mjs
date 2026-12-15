@@ -133,13 +133,17 @@ test('impressão revalida o pedido no caixa e bloqueia cancelamento feito por ou
     id: order.id, command_number: order.number, source: 'BALCAO', status: 'FECHADA', payment_status: 'PAGO',
     payment_method: 'PIX', total: 20, closed_at: '2026-12-19T14:00:00Z', notes: '[Fichas] Torneio',
   };
-  const item = { id: data.barOrderItems[0].id, order_id: row.id, product_name: 'Água', unit_price: 4, quantity: 5, status: 'ENTREGUE' };
+  const item = { id: data.barOrderItems[0].id, order_id: row.id, product_id: data.barProducts[0].id, product_name: 'Água', unit_price: 4, quantity: 5, status: 'ENTREGUE' };
   context.supabaseRest = async path => {
     if (path.startsWith('bar_orders?') && path.includes('&id=eq.' + row.id)) return [row];
-    if (path.startsWith('bar_order_items?') && path.includes('&order_id=eq.' + row.id)) return [item];
+    if (path.startsWith('bar_order_items?') && path.includes('&order_id=eq.' + row.id)) {
+      assert.match(path, /,product_id,/);
+      return [item];
+    }
     assert.fail('Consulta inesperada: ' + path);
   };
   assert.deepEqual(await verify(), order);
+  assert.equal(receipts[0].productById(order.items[0].productId), data.barProducts[0]);
   row.status = 'CANCELADA';
   await assert.rejects(verify(), /paga e ativa/);
   assert.equal(writes.length, 1);
@@ -273,6 +277,7 @@ test('impressão de teste com caixa conectado não cria venda, pedido de cozinha
   assert.equal(testPrint.order.number, 'TESTE');
   assert.equal(testPrint.order.id, undefined);
   assert.deepEqual(Array.from(testPrint.order.items, item => item.quantity), [5, 2]);
+  assert.equal(testPrint.productById(testPrint.order.items[1].productId), snack);
   assert.equal(await testPrint.verify(), testPrint.order);
   assert.equal(state.barCounterCart.length, 2);
   testPrint.onTestSent();

@@ -28,6 +28,43 @@
     return total;
   }
 
+  const categories = new Map([
+    ['BEBIDAS', 'BEBIDA'], ['CERVEJAS', 'CERVEJA'], ['REFRIGERANTES', 'REFRIGERANTE'],
+    ['ÁGUAS', 'ÁGUA'], ['PORÇÕES', 'PORÇÃO'], ['LANCHES', 'LANCHE'], ['DOCES', 'DOCE'],
+    ['COMIDA', 'COMIDA'], ['REFEIÇÃO', 'REFEIÇÃO'], ['BEACH', 'BEACH TENNIS']
+  ]);
+
+  function splitPresentation(value) {
+    let name = (value || '').trim().toLocaleUpperCase('pt-BR').replace(/\s+/g, ' ');
+    const size = name.match(/(?:^|[ (])(\d+(?:[,.]\d+)?)\s*(ML|L|KG|G)\)?$/);
+    if (size) name = name.slice(0, size.index).trim();
+    const pack = name.match(/(?:^|[ (])(LONG[ -]?NECK|GARRAFA|LATA|PET|DOSE|COPO|PACOTE|PORÇÃO|TAÇA)\)?$/);
+    if (pack) name = name.slice(0, pack.index).trim();
+    return {
+      name: name.replace(/\s+[-–·]$/, ''),
+      pack: pack?.[1].replace(/^LONG[ -]?NECK$/, 'LONG NECK'),
+      size: size && size[1] + ' ' + size[2]
+    };
+  }
+
+  function ticketLabels(item) {
+    const sold = splitPresentation(item.name);
+    // Usar só a embalagem ou medida reconhecida, nunca imprimir a descrição livre.
+    const info = splitPresentation(item.description?.replace(/\bgelad[ao]\b/gi, ' ').replace(/[,.](?!\d)/g, ' '));
+    const compatible = (!sold.pack || !info.pack || sold.pack === info.pack)
+      && (!sold.size || !info.size || sold.size === info.size);
+    const size = sold.size || (compatible && info.size);
+    let pack = sold.pack || (compatible && (!sold.size || sold.size === info.size) && info.pack);
+    // Só usar o padrão das cervejas do Ilha se o pedido não indicar outro formato.
+    if (!pack && (!size || size === '330 ML') && /^(CORONA|HEINEKEN|MICHELOB ULTRA|STELLA GOLD)$/.test(sold.name)) {
+      pack = 'LONG NECK';
+    }
+    let detail = [pack, size].filter(Boolean).join(' ');
+    if (!detail) detail = categories.get(item.category?.toLocaleUpperCase('pt-BR'));
+    const name = sold.name || item.name.trim().toLocaleUpperCase('pt-BR');
+    return { name, unit: detail && !name.includes(detail) ? '1 UNIDADE · ' + detail : '1 UNIDADE' };
+  }
+
   async function renderer(batch) {
     const logo = new Image();
     logo.src = '/assets/branding/ilha-bar-logo-dark.png';
@@ -66,7 +103,7 @@
       lines.forEach((line, i) => text(line, 175 + (i - (lines.length - 1) / 2) * (size + 3), size));
     }
 
-    return function draw(name) {
+    return function draw({ name, unit }) {
       // Apenas a máscara da marca vai para o papel. O verde também sai em preto.
       ctx.clearRect(0, 0, width, height);
       ctx.drawImage(logo, 56, 39, 210, 72);
@@ -87,12 +124,7 @@
       text(batch.date, 98, 20, 354, 128);
       ctx.fillRect(36, 124, 392, 3);
       product(name);
-      if (batch.demo) {
-        ctx.fillRect(46, 217, 372, 38);
-        ctx.fillStyle = 'white';
-        text('TESTE • SEM VALOR DE TROCA', 237, 22);
-        ctx.fillStyle = 'black';
-      } else text('1 UNIDADE', 236, 22);
+      text(unit, 236, 22);
       for (let x = 46; x < 416; x += 16) ctx.fillRect(x, 263, 8, 2);
       text('PEDIDO #' + batch.number, 286, 25, batch.copy ? 177 : 232, batch.copy ? 230 : 358);
       if (batch.copy) {
@@ -101,9 +133,16 @@
         text('2ª VIA', 287, 21, 352, 90);
         ctx.fillStyle = 'black';
       }
-      ctx.font = '700 17px Arial, sans-serif';
-      ctx.fillText('Válida somente na data impressa.', width / 2, 317, 358);
-      ctx.fillText('O Ilha Bar não se responsabiliza por perdas.', width / 2, 338, 358);
+      if (batch.demo) {
+        ctx.fillRect(46, 306, 372, 42);
+        ctx.fillStyle = 'white';
+        text('TESTE • SEM VALOR DE TROCA', 328, 22);
+        ctx.fillStyle = 'black';
+      } else {
+        ctx.font = '700 17px Arial, sans-serif';
+        ctx.fillText('Válida somente na data impressa.', width / 2, 317, 358);
+        ctx.fillText('O Ilha Bar não se responsabiliza por perdas.', width / 2, 338, 358);
+      }
       // Espaço livre e marca de destaque manual. A impressora do caixa não corta.
       ctx.lineWidth = 2;
       for (const y of [403, 417]) {
@@ -122,7 +161,8 @@
 
   function* tickets(batch, draw) {
     for (const item of batch.items) {
-      for (let i = 0; i < item.quantity; i++) yield draw(item.name);
+      const labels = ticketLabels(item);
+      for (let i = 0; i < item.quantity; i++) yield draw(labels);
     }
   }
 
