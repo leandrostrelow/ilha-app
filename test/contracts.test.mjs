@@ -2585,15 +2585,14 @@ test('webhook Asaas isola cobrancas com o mesmo ID por ambiente', async () => {
   assert.match(asaasWebhookSource, /p_payment_id: localPayment\.id[\s\S]*p_provider_environment: providerEnvironment/);
 });
 
-test('onboarding e cancelamento usam RPCs validadas sem fallback local de producao', () => {
+test('onboarding e RPC legada de cancelamento preservam validacoes no servidor', () => {
   const guardStart = securityMigrationSource.indexOf('create or replace function public.guard_app_client_entitlements');
   const guardEnd = securityMigrationSource.indexOf('drop trigger if exists guard_app_client_entitlements', guardStart);
   const guard = securityMigrationSource.slice(guardStart, guardEnd);
   assert.match(guard, /ilha\.onboarding_client_id/);
   assert.match(guard, /ilha\.plan_cancellation_client_id/);
   assert.match(securityMigrationSource, /function public\.request_my_app_plan_cancellation\(\)/);
-  assert.match(functionSource(indexSource, 'requestClientPlanCancellation'), /rest\('rpc\/request_my_app_plan_cancellation'/);
-  assert.doesNotMatch(functionSource(indexSource, 'requestClientPlanCancellation'), /patchClientProfile/);
+  assert.doesNotMatch(indexSource, /request_my_app_plan_cancellation|data-cancel-plan/);
   assert.doesNotMatch(functionSource(indexSource, 'ensureClient'), /fallbackClient/);
 });
 
