@@ -54,7 +54,7 @@
       id: order.id, number: String(order.commandNumber || order.id.slice(-6)),
       ...timestamp(new Date(order.closedAt)),
       method: order.paymentMethod, total, revision: order.counterLastEditedAt || '',
-      items: units.map(item => ({ name: item.productName, quantity: item.quantity, id: item.id }))
+      items: units.map(item => ({ name: item.productName, quantity: item.quantity, id: item.id, productId: item.productId }))
     };
   }
 
@@ -70,7 +70,7 @@
         '<div class="bar-command-unified-side"><b class="bar-command-unified-value">' + total + '</b><small>em fichas hoje</small></div></div></article>';
   }
 
-  function show(receiptData, { copy, demo, payment, amount, verify, next, onTestSent }) {
+  function show(receiptData, { copy, demo, payment, amount, verify, next, onTestSent, productById }) {
     const dialog = document.getElementById('barFichasDialog');
     if (dialog.open) return;
     const test = receiptData.test === true;
@@ -83,7 +83,15 @@
     const count = receiptData.items.reduce((n, item) => n + item.quantity, 0);
     const batch = {
       number: receiptData.number, date: receiptData.date, time: receiptData.time,
-      items: receiptData.items.map(item => ({ name: item.name, quantity: item.quantity })),
+      items: receiptData.items.map(item => {
+        // O cadastro só complementa a impressão se corresponder ao item vendido.
+        const product = item.productId && productById?.(item.productId);
+        const matches = product?.name === item.name;
+        return {
+          name: item.name, quantity: item.quantity,
+          description: matches ? product.notes : '', category: matches ? product.category : ''
+        };
+      }),
       copy: !test && copy, demo: test || demo
     };
     let busy = false;

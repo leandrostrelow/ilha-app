@@ -43910,9 +43910,10 @@ const colors = tournamentArtPalette({
         requireAdminSession();
         const epoch = adminSessionEpoch;
         const data = BarFichas.testReceipt(opsState.barCounterCart.map(item => ({
-          name: barProductById(item.productId)?.name, quantity: item.quantity
+          productId: item.productId, name: barProductById(item.productId)?.name, quantity: item.quantity
         })));
         BarFichas.show(data, {
+          productById: barProductById,
           verify() {
             requireAdminSession();
             if (epoch !== adminSessionEpoch) throw new Error('Sessão alterada. Entre novamente.');
@@ -43935,7 +43936,7 @@ const colors = tournamentArtPalette({
       if (!isUuid(orderId)) throw new Error('Número de venda inválido.');
       const [orders, items] = await Promise.all([
         supabaseRest('bar_orders?select=id,command_number,source,status,payment_status,payment_method,notes,total,closed_at,counter_last_edited_at,counter_cancelled_at&id=eq.' + orderId),
-        supabaseRest('bar_order_items?select=id,order_id,product_name,unit_price,quantity,status,billing_only&order_id=eq.' + orderId + '&status=neq.CANCELADO')
+        supabaseRest('bar_order_items?select=id,order_id,product_id,product_name,unit_price,quantity,status,billing_only&order_id=eq.' + orderId + '&status=neq.CANCELADO')
       ]);
       return BarFichas.receipt(orders?.[0] && mapBarOrderRow(orders[0]), (items || []).map(mapBarOrderItemRow));
     }
@@ -43946,6 +43947,7 @@ const colors = tournamentArtPalette({
         const epoch = adminSessionEpoch;
         const data = fetchedReceipt || BarFichas.receipt(order, barItemsForOrder(order.id));
         BarFichas.show(data, {
+          productById: barProductById,
           copy, demo: isAdminDemoMode(), amount: money(data.total / 100), payment: barFinancePaymentLabel(data.method),
           next: () => openBarCounterSaleModal(true),
           verify: async function () {

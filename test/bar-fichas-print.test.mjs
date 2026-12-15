@@ -10,13 +10,13 @@ const batch = {
 };
 
 function setup() {
-  const calls = [], texts = [], writes = [], pages = [];
+  const calls = [], texts = [], positions = [], writes = [], pages = [];
   const pixels = new Uint8Array(464 * 472 * 4).fill(255);
   pixels[0] = 0;
   const ctx = {
     clearRect() {}, drawImage(img) { assert.equal(img.src, '/assets/branding/ilha-bar-logo-dark.png'); },
     fillRect() {}, beginPath() {}, roundRect() {}, stroke() {}, fill() {}, moveTo() {}, lineTo() {}, arc() {},
-    fillText(value) { texts.push(value); },
+    fillText(value, x, y) { texts.push(value); positions.push({ value, x, y }); },
     measureText(value) { return { width: value.length * parseFloat(this.font.split(' ')[1]) * 0.6 }; },
     getImageData() { return { data: pixels }; },
   };
@@ -55,7 +55,11 @@ function setup() {
     style: {}, remove() { calls.push('remove'); },
     contentDocument: {
       createElement() { return { decode: async () => {} }; },
-      head: { appendChild(style) { assert.match(style.textContent, /size:58mm 59mm/); } },
+      head: { appendChild(style) {
+        assert.match(style.textContent, /size:58mm 59mm/);
+        assert.match(style.textContent, /@page ultima\{size:58mm 77mm;/);
+        assert.match(style.textContent, /img:last-child\{page:ultima\}/);
+      } },
       body: { appendChild(img) { pages.push(img.src); } },
     },
     contentWindow: {
@@ -73,11 +77,11 @@ function setup() {
   };
   const window = { isSecureContext: true };
   script.runInNewContext({ document, window, navigator: { usb }, TextEncoder, DOMException, Image: class { decode() {} }, setTimeout() {} });
-  return { api: window.BarFichasPrint, device, usb, document, calls, texts, writes, pages };
+  return { api: window.BarFichasPrint, device, usb, document, calls, texts, positions, writes, pages };
 }
 
 test('USB da Knup envia cinco fichas em lote único com código, horário e corte manual', async () => {
-  const { api, calls, texts, writes } = setup();
+  const { api, calls, texts, positions, writes } = setup();
   const printing = api.printUSB(batch, async () => calls.push('verify'));
   assert.deepEqual(calls, ['select'], 'o seletor abre no clique, antes de aguardar a validação');
   await printing;
@@ -85,13 +89,20 @@ test('USB da Knup envia cinco fichas em lote único com código, horário e cort
   assert.equal(writes.length, 1);
   const raw = writes[0].toString('latin1');
   assert.equal((raw.match(/PRINT 1,1\r\n/g) || []).length, 5);
-  assert.equal((raw.match(/BITMAP 184,0,58,472,0,\x7f\xff/g) || []).length, 5);
+  assert.equal((raw.match(/BITMAP 156,0,58,472,0,\x7f\xff/g) || []).length, 5);
   assert.match(raw, /^SIZE 104 mm,59 mm\r\nGAP 0 mm,0 mm/);
   assert.doesNotMatch(raw, /CUT|HEINEKEN|1234/);
   assert.equal(texts.filter(t => t === 'HEINEKEN').length, 3);
   assert.equal(texts.filter(t => t === 'ÁGUA MINERAL').length, 2);
-  for (const label of ['18:31', '19/12/2026', 'PEDIDO #1234', '1 UNIDADE']) assert.equal(texts.filter(t => t === label).length, 5);
-  assert.deepEqual(texts.filter(t => t.endsWith('/05')), ['01/05', '02/05', '03/05', '04/05', '05/05']);
+  for (const label of ['18:31', '19/12/2026', 'PEDIDO #1234']) assert.equal(texts.filter(t => t === label).length, 5);
+  assert.ok(!texts.some(t => /^\d+\/\d+$/.test(t)));
+  for (const label of ['PEDIDO #1234', 'Válida somente na data impressa.', 'O Ilha Bar não se responsabiliza por perdas.']) {
+    const lines = positions.filter(p => p.value === label);
+    assert.equal(lines.length, 5);
+    assert.ok(lines.every(p => p.x === 232 && p.y > 263 && p.y < 350));
+  }
+  assert.equal(texts.filter(t => t === '1 UNIDADE · LONG NECK').length, 3);
+  assert.equal(texts.filter(t => t === '1 UNIDADE').length, 2);
   assert.ok(!texts.includes('2ª VIA'));
 });
 
@@ -153,6 +164,7 @@ test('diálogo separado desenha cópia com nomes extensos em páginas individuai
   await api.printBrowser({ ...batch, copy: true, items: [{ name, quantity: 2 }] }, () => calls.push('verify'));
   assert.deepEqual(calls, ['verify', 'dialog', 'remove']);
   assert.equal(pages.length, 2);
+  assert.equal(texts.filter(t => t === 'Válida somente na data impressa.').length, 2);
   assert.equal(texts.filter(t => t === '2ª VIA').length, 2);
   assert.ok(texts.join(' ').includes(name.toLocaleUpperCase('pt-BR')));
 });
@@ -162,13 +174,51 @@ test('demonstração fica identificada em toda unidade, mesmo em segunda via', a
     const { api, texts } = setup();
     await api[method]({ ...batch, copy: true, demo: true });
     assert.equal(texts.filter(t => t === 'TESTE • SEM VALOR DE TROCA').length, 5);
+    assert.equal(texts.filter(t => t === '1 UNIDADE · LONG NECK').length, 3);
+    assert.ok(!texts.includes('Válida somente na data impressa.'));
     assert.equal(texts.filter(t => t === '2ª VIA').length, 5);
   }
 });
 
-test('lotes grandes dividem o envio sem repetir ou truncar unidades', async () => {
-  const { api, writes, texts } = setup();
-  await api.printUSB({ ...batch, items: [{name: 'Água', quantity: 129}] });
-  assert.deepEqual(writes.map(data => data.toString('latin1').split('PRINT 1,1').length - 1), [128, 1]);
-  assert.equal(texts.filter(label => label === '129/129').length, 1);
+test('avança 18 mm apenas após a última ficha, inclusive no limite de transferência USB', async () => {
+  for (const [quantity, chunks] of [[1, [1]], [128, [128]], [129, [128, 1]]]) {
+    const { api, writes, texts } = setup();
+    await api.printUSB({ ...batch, items: [{name: 'Água', quantity}] });
+    assert.deepEqual(writes.map(data => data.toString('latin1').split('PRINT 1,1').length - 1), chunks);
+    const raw = Buffer.concat(writes).toString('latin1');
+    assert.equal(raw.split('FEED ').length - 1, 1);
+    assert.ok(raw.endsWith('PRINT 1,1\r\nFEED 144\r\n'));
+    assert.equal(texts.filter(t => t === 'PEDIDO #1234').length, quantity);
+    assert.ok(!texts.some(t => /^\d+\/\d+$/.test(t)));
+  }
+});
+
+test('cada ficha separa o nome da apresentação, prioriza a venda e não imprime notas livres', async () => {
+  const cases = [
+    ['Corona', 'Long neck gelada', 'Cervejas', 'CORONA', 'LONG NECK'],
+    ['Corona', '330 ml', 'Cervejas', 'CORONA', 'LONG NECK 330 ML'],
+    ['Heineken 600 ml', 'Long neck gelada', 'Cervejas', 'HEINEKEN', '600 ML'],
+    ['Água mineral', 'Garrafa 500 ml, gelada', 'Águas', 'ÁGUA MINERAL', 'GARRAFA 500 ML'],
+    ['Petisco', '0,500kg', 'Porções', 'PETISCO', '0,500 KG'],
+    ['Michelob Ultra', '', 'Cervejas', 'MICHELOB ULTRA', 'LONG NECK'],
+    ['Heineken 600 ml', 'Long neck gelada 330ml', 'Cervejas', 'HEINEKEN', '600 ML'],
+    ['Corona Lata 350 ml', 'Long neck gelada', 'Cervejas', 'CORONA', 'LATA 350 ML'],
+    ['Coca-Cola Zero lata 350 ml', 'Lata gelada 350 ml', 'Refrigerantes', 'COCA-COLA ZERO', 'LATA 350 ML'],
+    ['Água com gás 500 ml', 'Garrafa gelada 500 ml', 'Águas', 'ÁGUA COM GÁS', 'GARRAFA 500 ML'],
+    ['Suco Laranja', '300Ml', 'Bebidas', 'SUCO LARANJA', '300 ML'],
+    ['Gin (Dose)', '', 'Bebidas', 'GIN', 'DOSE'],
+    ['WE MIX', '', 'Bebidas', 'WE MIX', 'BEBIDA'],
+    ['Coxinha', 'Receita especial do chef', 'Lanches', 'COXINHA', 'LANCHE'],
+    ['Limonada', 'Receita da casa', '', 'LIMONADA', ''],
+  ];
+  for (const method of ['printUSB', 'printBrowser']) {
+    const { api, positions, texts } = setup();
+    await api[method]({ ...batch, copy: true, items: cases.map(([name, description, category]) =>
+      ({ name, description, category, quantity: 1 })) });
+    assert.deepEqual(positions.filter(p => p.y === 175).map(p => p.value), cases.map(c => c[3]));
+    assert.deepEqual(positions.filter(p => p.y === 236 && p.x === 232).map(p => p.value),
+      cases.map(c => c[4] ? '1 UNIDADE · ' + c[4] : '1 UNIDADE'));
+    assert.ok(!texts.join(' ').toUpperCase().includes('RECEITA'));
+    assert.equal(texts.filter(t => t === '2ª VIA').length, cases.length);
+  }
 });

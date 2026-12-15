@@ -2,8 +2,10 @@
 (() => {
   'use strict';
 
-  // 8 pontos/mm, bobina de 58 mm centralizada na cabeça de 104 mm da KP-IM600.
-  const width = 464, height = 472;
+  // KP-IM600 a 8 pontos/mm. A bobina do caixa fica 3,5 mm à esquerda do centro nominal.
+  const dotsPerMm = 8, width = 58 * dotsPerMm, height = 59 * dotsPerMm;
+  const knupLeft = (104 * dotsPerMm - width) / 2 - 28;
+  const extraFeedMm = 18;
   const printer = { vendorId: 1046, productId: 20497 };
   let selected, watchingDisconnect = false;
 
@@ -26,7 +28,44 @@
     return total;
   }
 
-  async function renderer(batch, total) {
+  const categories = new Map([
+    ['BEBIDAS', 'BEBIDA'], ['CERVEJAS', 'CERVEJA'], ['REFRIGERANTES', 'REFRIGERANTE'],
+    ['ÁGUAS', 'ÁGUA'], ['PORÇÕES', 'PORÇÃO'], ['LANCHES', 'LANCHE'], ['DOCES', 'DOCE'],
+    ['COMIDA', 'COMIDA'], ['REFEIÇÃO', 'REFEIÇÃO'], ['BEACH', 'BEACH TENNIS']
+  ]);
+
+  function splitPresentation(value) {
+    let name = (value || '').trim().toLocaleUpperCase('pt-BR').replace(/\s+/g, ' ');
+    const size = name.match(/(?:^|[ (])(\d+(?:[,.]\d+)?)\s*(ML|L|KG|G)\)?$/);
+    if (size) name = name.slice(0, size.index).trim();
+    const pack = name.match(/(?:^|[ (])(LONG[ -]?NECK|GARRAFA|LATA|PET|DOSE|COPO|PACOTE|PORÇÃO|TAÇA)\)?$/);
+    if (pack) name = name.slice(0, pack.index).trim();
+    return {
+      name: name.replace(/\s+[-–·]$/, ''),
+      pack: pack?.[1].replace(/^LONG[ -]?NECK$/, 'LONG NECK'),
+      size: size && size[1] + ' ' + size[2]
+    };
+  }
+
+  function ticketLabels(item) {
+    const sold = splitPresentation(item.name);
+    // Usar só a embalagem ou medida reconhecida, nunca imprimir a descrição livre.
+    const info = splitPresentation(item.description?.replace(/\bgelad[ao]\b/gi, ' ').replace(/[,.](?!\d)/g, ' '));
+    const compatible = (!sold.pack || !info.pack || sold.pack === info.pack)
+      && (!sold.size || !info.size || sold.size === info.size);
+    const size = sold.size || (compatible && info.size);
+    let pack = sold.pack || (compatible && (!sold.size || sold.size === info.size) && info.pack);
+    // Só usar o padrão das cervejas do Ilha se o pedido não indicar outro formato.
+    if (!pack && (!size || size === '330 ML') && /^(CORONA|HEINEKEN|MICHELOB ULTRA|STELLA GOLD)$/.test(sold.name)) {
+      pack = 'LONG NECK';
+    }
+    let detail = [pack, size].filter(Boolean).join(' ');
+    if (!detail) detail = categories.get(item.category?.toLocaleUpperCase('pt-BR'));
+    const name = sold.name || item.name.trim().toLocaleUpperCase('pt-BR');
+    return { name, unit: detail && !name.includes(detail) ? '1 UNIDADE · ' + detail : '1 UNIDADE' };
+  }
+
+  async function renderer(batch) {
     const logo = new Image();
     logo.src = '/assets/branding/ilha-bar-logo-dark.png';
     try { await logo.decode(); }
@@ -64,7 +103,7 @@
       lines.forEach((line, i) => text(line, 175 + (i - (lines.length - 1) / 2) * (size + 3), size));
     }
 
-    return function draw(name, index) {
+    return function draw({ name, unit }) {
       // Apenas a máscara da marca vai para o papel. O verde também sai em preto.
       ctx.clearRect(0, 0, width, height);
       ctx.drawImage(logo, 56, 39, 210, 72);
@@ -78,32 +117,31 @@
       ctx.fillStyle = 'black';
       ctx.lineWidth = 3;
       ctx.beginPath();
-      ctx.roundRect(36, 24, 392, 324, 15);
+      ctx.roundRect(36, 24, 392, 334, 15);
       ctx.stroke();
       ctx.fillRect(281, 42, 2, 67);
       text(batch.time, 62, 33, 354, 128);
       text(batch.date, 98, 20, 354, 128);
       ctx.fillRect(36, 124, 392, 3);
       product(name);
-      if (batch.demo) {
-        ctx.fillRect(46, 217, 372, 38);
-        ctx.fillStyle = 'white';
-        text('TESTE • SEM VALOR DE TROCA', 237, 22);
-        ctx.fillStyle = 'black';
-      } else text('1 UNIDADE', 236, 22);
+      text(unit, 236, 22);
       for (let x = 46; x < 416; x += 16) ctx.fillRect(x, 263, 8, 2);
-      ctx.beginPath();
-      ctx.roundRect(54, 278, 104, 55, 7);
-      ctx.fill();
-      ctx.fillStyle = 'white';
-      text(String(index).padStart(2, '0') + '/' + String(total).padStart(2, '0'), 307, 26, 106, 95);
-      ctx.fillStyle = 'black';
-      text('PEDIDO #' + batch.number, batch.copy ? 291 : 307, 25, 284, 238);
+      text('PEDIDO #' + batch.number, 286, 25, batch.copy ? 177 : 232, batch.copy ? 230 : 358);
       if (batch.copy) {
-        ctx.fillRect(166, 306, 236, 29);
+        ctx.fillRect(302, 271, 100, 30);
         ctx.fillStyle = 'white';
-        text('2ª VIA', 322, 23, 284, 228);
+        text('2ª VIA', 287, 21, 352, 90);
         ctx.fillStyle = 'black';
+      }
+      if (batch.demo) {
+        ctx.fillRect(46, 306, 372, 42);
+        ctx.fillStyle = 'white';
+        text('TESTE • SEM VALOR DE TROCA', 328, 22);
+        ctx.fillStyle = 'black';
+      } else {
+        ctx.font = '700 17px Arial, sans-serif';
+        ctx.fillText('Válida somente na data impressa.', width / 2, 317, 358);
+        ctx.fillText('O Ilha Bar não se responsabiliza por perdas.', width / 2, 338, 358);
       }
       // Espaço livre e marca de destaque manual. A impressora do caixa não corta.
       ctx.lineWidth = 2;
@@ -122,19 +160,21 @@
   }
 
   function* tickets(batch, draw) {
-    let index = 0;
     for (const item of batch.items) {
-      for (let i = 0; i < item.quantity; i++) yield draw(item.name, ++index);
+      const labels = ticketLabels(item);
+      for (let i = 0; i < item.quantity; i++) yield draw(labels);
     }
   }
 
   async function send(device, endpoint, batch, draw, total) {
     const encode = new TextEncoder();
-    const header = encode.encode('SIZE 104 mm,59 mm\r\nGAP 0 mm,0 mm\r\nDIRECTION 1\r\nREFERENCE 0,0\r\nCLS\r\nBITMAP 184,0,58,472,0,');
+    const header = encode.encode('SIZE 104 mm,59 mm\r\nGAP 0 mm,0 mm\r\nDIRECTION 1\r\nREFERENCE 0,0\r\nCLS\r\nBITMAP ' + knupLeft + ',0,' + (width / 8) + ',' + height + ',0,');
     const footer = encode.encode('\r\nPRINT 1,1\r\n');
+    const feed = encode.encode('FEED ' + extraFeedMm * dotsPerMm + '\r\n');
     const bytes = header.length + (width / 8) * height + footer.length;
     // Limitar a memória a ~3,4 MiB e enviar lotes pequenos em uma transferência.
-    const buffer = new Uint8Array(bytes * Math.min(128, total));
+    const chunkBytes = bytes * Math.min(128, total);
+    const buffer = new Uint8Array(chunkBytes + feed.length);
     let offset = 0, count = 0, started = false;
     try {
       for (const canvas of tickets(batch, draw)) {
@@ -151,7 +191,12 @@
         }
         buffer.set(footer, offset);
         offset += footer.length;
-        if (++count === total || offset === buffer.length) {
+        // Somente após o último PRINT do pedido, mesmo quando há várias transferências.
+        if (++count === total) {
+          buffer.set(feed, offset);
+          offset += feed.length;
+        }
+        if (count === total || offset === chunkBytes) {
           started = true;
           const result = await device.transferOut(endpoint, buffer.subarray(0, offset));
           if (result.status !== 'ok' || result.bytesWritten !== offset) throw new Error('Envio incompleto.');
@@ -189,7 +234,7 @@
       if (device.vendorId !== printer.vendorId || device.productId !== printer.productId) {
         throw new Error('Selecione a impressora Knup LABEL-9X20.');
       }
-      const draw = await renderer(batch, total);
+      const draw = await renderer(batch);
       await device.open();
       if (!device.configuration) await device.selectConfiguration(1);
       const iface = device.configuration.interfaces.find(entry => entry.alternate.interfaceClass === 7);
@@ -217,7 +262,8 @@
   }
 
   async function printBrowser(batch, verifySale) {
-    const draw = await renderer(batch, unitCount(batch));
+    unitCount(batch);
+    const draw = await renderer(batch);
     const frame = document.createElement('iframe');
     frame.title = 'Fichas do Ilha Bar';
     frame.style.cssText = 'position:fixed;left:-10000px;top:0;width:58mm;height:59mm;border:0';
@@ -226,7 +272,8 @@
     try {
       const doc = frame.contentDocument;
       const style = doc.createElement('style');
-      style.textContent = '@page{size:58mm 59mm;margin:0}body{margin:0}img{display:block;width:58mm;height:59mm;break-inside:avoid}img+img{break-before:page}';
+      style.textContent = '@page{size:58mm 59mm;margin:0}@page ultima{size:58mm ' + (59 + extraFeedMm) + 'mm;margin:0}' +
+        'body{margin:0}img{display:block;width:58mm;height:59mm;break-inside:avoid}img+img{break-before:page}img:last-child{page:ultima}';
       doc.head.appendChild(style);
       for (const canvas of tickets(batch, draw)) {
         const img = doc.createElement('img');
