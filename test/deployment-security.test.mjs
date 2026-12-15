@@ -22,6 +22,17 @@ function parseCsp(value) {
   return directives;
 }
 
+test('só a página do ADM Bar permite pedir acesso USB na própria origem', () => {
+  const key = 'permissions-policy';
+  const base = globalSecurityHeaders().get(key);
+  const overrides = vercelConfig.headers.flatMap(rule => rule.headers
+    .filter(header => rule.source !== '/(.*)' && header.key.toLowerCase() === key)
+    .map(header => [rule.source, header.value]));
+  assert.deepEqual(overrides, [['/admbar', base.replace('usb=()', 'usb=(self)')]]);
+  assert.ok(vercelConfig.headers.findIndex(rule => rule.source === '/admbar') >
+    vercelConfig.headers.findIndex(rule => rule.source === '/(.*)'));
+});
+
 test('runtime de produção permanece fixado no Node 22', () => {
   assert.equal(packageJson.engines?.node, '22.x');
   assert.doesNotMatch(packageJson.engines.node, />=|\*|\|/);
