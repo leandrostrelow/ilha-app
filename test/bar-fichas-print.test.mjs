@@ -9,7 +9,7 @@ const batch = {
   items: [{ name: 'Heineken', quantity: 3 }, { name: 'Água mineral', quantity: 2 }],
 };
 
-function setup(billHeights) {
+function setup(billHeights, logoAvailable = true) {
   const calls = [], texts = [], positions = [], writes = [], pages = [];
   const pixels = new Uint8Array(464 * 472 * 4).fill(255);
   pixels[0] = 0;
@@ -80,12 +80,17 @@ function setup(billHeights) {
   if (billHeights) window.BarBill = {
     draw: () => billHeights.map(height => Object.assign(document.createElement('canvas'), { width: 464, height }))
   };
-  if (billHeights) window.BarKitchenTicket = { draw: (ticket, width) => {
+  if (billHeights) window.BarKitchenTicket = { draw: (ticket, width, demo, logo) => {
+    if (logoAvailable) assert.equal(logo.src, '/assets/branding/ilha-bar-logo-dark.png');
+    else assert.equal(logo, null);
     assert.equal(width, 464);
     assert.equal(ticket.number, 14);
     return window.BarBill.draw();
   } };
-  script.runInNewContext({ document, window, navigator: { usb }, TextEncoder, DOMException, Image: class { decode() {} }, setTimeout() {} });
+  class Image {
+    decode() { if (!logoAvailable) throw new Error('Sem imagem'); }
+  }
+  script.runInNewContext({ document, window, navigator: { usb }, TextEncoder, DOMException, Image, setTimeout() {} });
   return { api: window.BarFichasPrint, device, usb, document, calls, texts, positions, writes, pages, frame };
 }
 
@@ -354,6 +359,13 @@ test('pedido da cozinha imprime uma via de altura variável por cartão e só ap
   }
   assert.equal(writes.length, 1);
   assert.equal(calls.filter(c => c === 'dialog').length, 1);
+});
+
+test('falha na logo mantém o pedido de cozinha disponível sem duplicar a impressão', async () => {
+  const { api, calls, writes } = setup([336], false);
+  await api.printKitchen({ number: 14 }, false, () => calls.push('verify'), true);
+  assert.equal(writes.length, 1);
+  assert.deepEqual(calls, ['select', 'open', 'claim', 'verify', 'send', 'release', 'close']);
 });
 
 test('avança 30 mm só no último trecho da cozinha e preserva os 18 mm da conta seguinte', async () => {

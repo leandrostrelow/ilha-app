@@ -28,16 +28,30 @@
       }
     }
     if (line) lines.push(line);
+    // Equilibra duas linhas sem separar a quantidade nem recompor palavras partidas.
+    if (lines.length === 2 && lines.join(' ') === text) {
+      const widthOf = value => ctx.measureText(value).width;
+      while (lines[0].includes(' ')) {
+        const split = lines[0].lastIndexOf(' ');
+        const first = lines[0].slice(0, split);
+        const second = lines[0].slice(split + 1) + ' ' + lines[1];
+        if (!first.includes(' ') || widthOf(second) >= widthOf(lines[0])) break;
+        lines[0] = first;
+        lines[1] = second;
+      }
+    }
     return lines;
   }
 
-  function draw(ticket, width, demo) {
+  function draw(ticket, width, demo, logo) {
     const left = 34, right = width - left, span = right - left;
     const measure = document.createElement('canvas').getContext('2d');
     if (!measure) throw new Error('O navegador não conseguiu montar o pedido.');
     const status = [demo && 'DEMONSTRAÇÃO', ticket.ready && 'JÁ PRONTO'].filter(Boolean).join(' • ');
     const notice = [ticket.copy === true && '2ª VIA', ticket.amended === true && 'ALTERADO'].filter(Boolean).join(' • ');
-    const noticeTop = status ? 158 : 118;
+    const logoSpace = logo ? 96 : 0;
+    const details = [ticket.requested, ticket.command && 'Comanda #' + ticket.command].filter(Boolean).join(' • ');
+    const noticeTop = logoSpace + (status ? 158 : 118);
     const header = noticeTop + (notice ? 54 : 0) + 10;
     const pages = [{ rows: [], height: header }];
     function add(text, size, divider = false) {
@@ -68,8 +82,18 @@
       canvas.width = width;
       canvas.height = Math.ceil((page.height + 16) / 8) * 8;
       const ctx = canvas.getContext('2d', { willReadFrequently: true });
+      if (logo) {
+        // Imprime também o verde da palavra BAR em preto na bobina térmica.
+        ctx.imageSmoothingQuality = 'high';
+        ctx.drawImage(logo, (width - 232) / 2, 12, 232, 80);
+        ctx.globalCompositeOperation = 'source-in';
+        ctx.fillStyle = 'black';
+        ctx.fillRect(0, 0, width, logoSpace);
+        ctx.globalCompositeOperation = 'destination-over';
+      }
       ctx.fillStyle = 'white';
       ctx.fillRect(0, 0, width, canvas.height);
+      ctx.globalCompositeOperation = 'source-over';
       ctx.fillStyle = 'black';
       ctx.textBaseline = 'middle';
       function text(value, x, y, size, align, limit) {
@@ -79,11 +103,18 @@
       }
       const rule = y => ctx.fillRect(left, y, span, 2);
       const part = pages.length > 1 ? ' ' + (index + 1) + '/' + pages.length : '';
-      text('COZINHA' + part, left, 46, 40, 'left', 202);
-      text('#' + ticket.number, right, 45, 68, 'right', span - 210);
-      text(ticket.requested, left, 96, 26, 'left', 202);
-      if (ticket.command) text('Comanda #' + ticket.command, right, 96, 26, 'right', span - 210);
-      if (status) text(status, width / 2, 135, 30, 'center', span);
+
+      // Centraliza título e fila como um só conjunto, mesmo com mais dígitos.
+      const heading = 'COZINHA' + part, number = '#' + ticket.number, gap = 18;
+      ctx.font = font(40);
+      const headingWidth = Math.min(ctx.measureText(heading).width, 202);
+      ctx.font = font(68);
+      const numberWidth = Math.min(ctx.measureText(number).width, span - headingWidth - gap);
+      const inset = (width - headingWidth - gap - numberWidth) / 2;
+      text(heading, inset, logoSpace + 46, 40, 'left', headingWidth);
+      text(number, width - inset, logoSpace + 45, 68, 'right', numberWidth);
+      text(details, width / 2, logoSpace + 96, 26, 'center', span);
+      if (status) text(status, width / 2, logoSpace + 135, 30, 'center', span);
       if (notice) {
         rule(noticeTop);
         text(notice, width / 2, noticeTop + 27, 40, 'center', span);

@@ -375,7 +375,11 @@
   }
 
   function printKitchen(ticket, demo, verify, useUSB) {
-    return printSlip('Pedido da cozinha #' + ticket.number, () => window.BarKitchenTicket.draw(ticket, width, demo), verify, useUSB, kitchenFeedMm);
+    return printSlip('Pedido da cozinha #' + ticket.number, async () => {
+      // A cozinha ainda precisa receber o pedido se a imagem estiver indisponível.
+      const logo = await loadLogo().catch(() => null);
+      return window.BarKitchenTicket.draw(ticket, width, demo, logo);
+    }, verify, useUSB, kitchenFeedMm);
   }
 
   window.BarFichasPrint = { supportsUSB, prepareUSB, printUSB, printBrowser, printBill, printKitchen };
