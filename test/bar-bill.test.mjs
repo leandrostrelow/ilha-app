@@ -8,14 +8,21 @@ const logo = {};
 const document = {
   createElement(tag) {
     assert.equal(tag, 'canvas');
-    const texts = [];
+    const texts = [], labels = [], images = [];
     const context = {
-      drawImage(image) { assert.equal(image, logo); },
+      drawImage(image, ...args) {
+        assert.equal(image, logo);
+        const [x, y, width, height] = args.slice(-4);
+        images.push({ x, y, width, height });
+      },
       fillRect() {},
-      fillText(value) { texts.push(value); },
+      fillText(value, x, y) {
+        texts.push(value);
+        labels.push({ value, x, y, size: Number(this.font.match(/([\d.]+)px/)[1]) });
+      },
       measureText(text) { return { width: text.length * 12 }; },
     };
-    return { texts, getContext: () => context };
+    return { texts, labels, images, getContext: () => context };
   },
 };
 vm.runInNewContext(await readFile(new URL('../adm/bar-bill.js', import.meta.url), 'utf8'), { window, document });
@@ -109,4 +116,27 @@ test('aceita frações do estoque, sem arredondar quantidade para unidade inteir
   assert.equal(data.subtotal, 308);
   assert.match(text(data), /0,75x/);
   assert.match(text(data), /R\$ 3,08/);
+});
+
+test('conta de cinco produtos destaca a logo e os valores na bobina de 58 mm', () => {
+  const names = ['Água', 'Suco', 'Café', 'Pão', 'Chá'];
+  const items = names.map((productName, i) => ({ ...item, productName, unitPrice: 4 + i }));
+  const pages = render(snapshot(order, items, { names: ['Alex Teste da Ilha'] }, 0, 0, 0));
+  assert.equal(pages.length, 1);
+  const { width, height, images, labels } = pages[0];
+  assert.equal(width, 58 * 8);
+  // A folga de 18 mm é adicionada pelo transporte, depois do desenho.
+  assert.ok(height / 8 >= 58 && height / 8 <= 69, 'comprimento impresso de ' + height / 8 + ' mm');
+  const mark = images[0];
+  assert.ok(mark.width > 162 && mark.height > 56);
+  assert.ok(Math.abs(mark.x + mark.width / 2 - width / 2) <= 1, 'logo centralizada');
+  assert.ok(labels.every(label => label.y > mark.y + mark.height), 'logo acima dos textos');
+  const total = labels.find(label => label.value.includes('30,00'));
+  assert.ok(total?.size >= 42, 'total em destaque');
+  for (const { productName, unitPrice } of items) {
+    const product = labels.find(label => label.value === productName);
+    const price = labels.find(label => label.value === unitPrice + ',00');
+    assert.ok(product?.size >= 24 && price?.size >= 25, 'nome e preço legíveis para ' + productName);
+    assert.ok(total.y > product.y && total.y > price.y, 'total após os produtos');
+  }
 });
