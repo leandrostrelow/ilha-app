@@ -5,7 +5,7 @@
   // KP-IM600 a 8 pontos/mm. A bobina do caixa fica 3,5 mm à esquerda do centro nominal.
   const dotsPerMm = 8, width = 58 * dotsPerMm, height = 59 * dotsPerMm;
   const knupLeft = (104 * dotsPerMm - width) / 2 - 28;
-  const extraFeedMm = 18;
+  const defaultFeedMm = 18, kitchenFeedMm = 30;
   const printer = { vendorId: 1046, productId: 20497 };
   let selected, discovery, watchingUSB = false;
 
@@ -205,13 +205,13 @@
 
   function ticketJob(batch) {
     const total = unitCount(batch);
-    return async () => ({ total, pages: tickets(batch, await renderer(batch)) });
+    return async () => ({ total, pages: tickets(batch, await renderer(batch)), feedMm: defaultFeedMm });
   }
 
-  async function send(device, endpoint, { pages, total, variableHeight }) {
+  async function send(device, endpoint, { pages, total, variableHeight, feedMm }) {
     const encode = new TextEncoder();
     const footer = encode.encode('\r\nPRINT 1,1\r\n');
-    const feed = encode.encode('FEED ' + extraFeedMm * dotsPerMm + '\r\n');
+    const feed = encode.encode('FEED ' + feedMm * dotsPerMm + '\r\n');
     // As fichas têm tamanho fixo e seguem em lotes. Contas e pedidos têm altura variável.
     const capacity = variableHeight ? 1 : Math.min(128, total);
     let buffer, offset = 0, count = 0, started = false, header;
@@ -310,7 +310,7 @@
   }
 
   async function printInBrowser(createJob, verifySale) {
-    const { pages, title, variableHeight } = await createJob();
+    const { pages, title, variableHeight, feedMm } = await createJob();
     const frame = document.createElement('iframe');
     frame.title = title || 'Fichas do Ilha Bar';
     frame.style.cssText = 'position:fixed;left:-10000px;top:0;width:58mm;height:59mm;border:0';
@@ -321,7 +321,7 @@
       const style = doc.createElement('style');
       style.textContent = variableHeight
         ? 'body{margin:0}img{display:block;width:58mm;break-inside:avoid}img+img{break-before:page}'
-        : '@page{size:58mm 59mm;margin:0}@page ultima{size:58mm ' + (59 + extraFeedMm) + 'mm;margin:0}' +
+        : '@page{size:58mm 59mm;margin:0}@page ultima{size:58mm ' + (59 + feedMm) + 'mm;margin:0}' +
         'body{margin:0}img{display:block;width:58mm;height:59mm;break-inside:avoid}img+img{break-before:page}img:last-child{page:ultima}';
       doc.head.appendChild(style);
       let index = 0;
@@ -330,7 +330,7 @@
         if (variableHeight) {
           const mm = canvas.height / dotsPerMm;
           const page = 'conta' + index;
-          const tail = ++index === pages.length ? extraFeedMm : 0;
+          const tail = ++index === pages.length ? feedMm : 0;
           style.textContent += '@page ' + page + '{size:58mm ' + (mm + tail) + 'mm;margin:0}';
           img.style.cssText = 'page:' + page + ';height:' + mm + 'mm';
         }
@@ -362,11 +362,11 @@
     return printInBrowser(ticketJob(batch), verifySale);
   }
 
-  function printSlip(title, draw, verify, useUSB) {
+  function printSlip(title, draw, verify, useUSB, feedMm = defaultFeedMm) {
     const print = useUSB ? printOnKnup : printInBrowser;
     return print(async () => {
       const pages = await draw();
-      return { pages, total: pages.length, title, variableHeight: true };
+      return { pages, total: pages.length, title, variableHeight: true, feedMm };
     }, verify);
   }
 
@@ -375,7 +375,7 @@
   }
 
   function printKitchen(ticket, demo, verify, useUSB) {
-    return printSlip('Pedido da cozinha #' + ticket.number, () => window.BarKitchenTicket.draw(ticket, width, demo), verify, useUSB);
+    return printSlip('Pedido da cozinha #' + ticket.number, () => window.BarKitchenTicket.draw(ticket, width, demo), verify, useUSB, kitchenFeedMm);
   }
 
   window.BarFichasPrint = { supportsUSB, prepareUSB, printUSB, printBrowser, printBill, printKitchen };

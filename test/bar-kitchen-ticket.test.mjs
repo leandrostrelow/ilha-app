@@ -35,8 +35,12 @@ test('via de cozinha destaca a fila, o destino e o prato, sem preços ou contato
   for (const label of ['COZINHA', '#14', ticket.requested, 'Comanda #2331', ticket.location, ticket.name,
     'Entrega · ' + ticket.delivery, '2x ' + ticket.product, ticket.notes]) assert.ok(output.includes(label), label);
   assert.doesNotMatch(output, /R\$|53[.,]16|106[.,]32|telefone privado|Pix|DEMONSTRAÇÃO|PRONTO|2ª VIA|ALTERADO/i);
-  assert.ok(page.labels.find(row => row.value === '#14').size >= 42);
-  assert.ok(page.labels.find(row => row.value.startsWith('2x ')).size >= 32);
+  const sizeOf = prefix => page.labels.find(row => row.value.startsWith(prefix)).size;
+  assert.ok(sizeOf('#14') >= 64);
+  assert.ok(sizeOf(ticket.requested) >= 25 && sizeOf('Comanda') >= 25);
+  assert.ok(sizeOf(ticket.location) >= 40 && sizeOf(ticket.name) >= 36);
+  assert.ok(sizeOf('Entrega') >= 32 && sizeOf('Obs.') >= 35);
+  assert.ok(sizeOf('2x ') >= 46);
 });
 
 test('comanda avulsa e mesa sem nome dispensam linhas vazias e repetidas', () => {
