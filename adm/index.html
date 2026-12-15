@@ -10429,9 +10429,24 @@
 
     .bar-command-payment-actions {
       display: grid;
-      grid-template-columns: repeat(2, minmax(0, 1fr));
+      grid-auto-flow: column;
+      grid-auto-columns: minmax(0, 1fr);
       gap: 8px;
       margin-top: 8px;
+    }
+
+    .bar-command-receive[hidden] {
+      display: none;
+    }
+
+    .bar-command-print {
+      color: #07616d;
+      border: 1px solid #9fcbd1;
+      background: #e8f6f7;
+    }
+
+    .bar-command-print:hover:not(:disabled) {
+      background: #d2eef1;
     }
 
     .bar-checkout-split-action {
@@ -10568,6 +10583,26 @@
     }
 
     @media (max-width: 760px) {
+      .bar-command-payment-actions {
+        gap: 5px;
+      }
+
+      .bar-command-receive {
+        flex-direction: column;
+        gap: 4px;
+        padding: 7px 4px;
+        font-size: clamp(11px, 3.2vw, 13px);
+        line-height: 1.2;
+        text-wrap: balance;
+        overflow-wrap: anywhere;
+      }
+
+      .bar-command-receive span {
+        flex: 1;
+        display: grid;
+        align-items: center;
+      }
+
       #barCommandModal {
         padding: 0;
       }
@@ -17759,7 +17794,6 @@
         position: sticky;
         bottom: max(0px, env(safe-area-inset-bottom));
         z-index: 5;
-        grid-template-columns: repeat(2, minmax(0, 1fr));
         padding-top: 8px;
         background: #f3f7f8;
         min-height: 48px;
@@ -22482,6 +22516,9 @@
     <symbol id="bar-icon-history" viewBox="0 0 24 24">
       <path d="M3 5v5h5M3.5 10a9 9 0 1 1 .5 6M12 7v5l3 2" stroke-linecap="round" stroke-linejoin="round" />
     </symbol>
+    <symbol id="bar-icon-printer" viewBox="0 0 24 24">
+      <path d="M6 8V3h12v5M6 17H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2M6 14h12v7H6zM17 11h1" />
+    </symbol>
     <symbol id="bar-icon-plus" viewBox="0 0 24 24">
       <path d="M12 5v14M5 12h14" />
     </symbol>
@@ -24721,6 +24758,7 @@
               </div>
             </div>
             <div class="bar-command-payment-actions">
+              <button class="bar-command-receive bar-command-print" type="button" id="barPrintBillBtn" hidden><svg aria-hidden="true"><use href="#bar-icon-printer"></use></svg><span>Imprimir conta</span></button>
               <button class="bar-command-receive" type="button" id="barOrderPayBtn"><svg><use href="#admin-icon-wallet"></use></svg><span>Marcar como paga</span></button>
               <button class="bar-command-receive bar-command-finalize" type="button" id="barOrderCloseBtn"><svg><use href="#admin-icon-receipt"></use></svg><span>Encerrar comanda</span></button>
             </div>
@@ -26526,6 +26564,7 @@
   <script src="/adm/events.js?v=20261007-casal"></script>
   <link rel="stylesheet" href="/adm/day-use.css">
   <link rel="stylesheet" href="/adm/bar-fichas.css">
+  <script src="/adm/bar-bill.js"></script>
   <script src="/adm/bar-fichas-print.js"></script>
   <script src="/adm/bar-fichas.js"></script>
   <link rel="stylesheet" href="/adm/monthly-receipts.css?v=20261009-1">
@@ -44234,6 +44273,93 @@ const colors = tournamentArtPalette({
       }
     }
 
+    function barBillAvailable(order) {
+      return Boolean(order && order.source !== 'BALCAO' && order.paymentStatus !== 'CANCELADO' && (barOrderIsOpen(order) || order.status === 'FECHADA')
+        && canUseBarPermission('bar.orders'));
+    }
+
+    function syncBarBillButton(order) {
+      const button = $('barPrintBillBtn');
+      button.hidden = !barBillAvailable(order);
+      button.disabled = button.hidden || barActionLocks.has('print-bill') || !barActiveItemsForOrder(order.id).length;
+    }
+
+    function currentBarBill() {
+      requireAdminSession();
+      const order = barOrderById(opsState.selectedBarOrderId);
+      if (!barBillAvailable(order) || opsState.barCommandTab !== 'checkout' || !$('barCommandModal').classList.contains('show')) {
+        throw new Error('Abra o fechamento da comanda para imprimir.');
+      }
+      if (opsState.barCheckoutSplitSavingPosition || opsState.barCheckoutPartialSaving) {
+        throw new Error('Aguarde a confirmação do pagamento antes de imprimir.');
+      }
+      const items = barActiveItemsForOrder(order.id);
+      const inputs = [$('barCheckoutService').value, $('barCheckoutDiscount').value];
+      if (inputs.some(value => value.trim() && !/^(?:\d+|\d{1,3}(?:\.\d{3})+)?(?:,\d{1,2})?$/.test(value.trim()))) {
+        throw new Error('Confira o adicional e o desconto. Use vírgula nos centavos.');
+      }
+      const bill = BarBill.snapshot(order, items, barOrderCustomerDetails(order, items), barOrderReceivedTotal(order),
+        barCommandMoneyValue(inputs[0]), barCommandMoneyValue(inputs[1]));
+      if (bill.total !== Math.round(barCheckoutFinalTotal(order) * 100)) throw new Error('Confira os valores do fechamento.');
+      return bill;
+    }
+
+    async function verifyBarBill(bill, epoch) {
+      const changed = 'A conta mudou. Reabra a comanda e confira os valores antes de imprimir.';
+      if (!isAdminDemoMode()) {
+        if (!isUuid(bill.id)) throw new Error(changed);
+        let rows, items, entries;
+        try {
+          [rows, items, entries] = await Promise.all([
+            supabaseRest('bar_orders?select=id,source,command_number,table_id,bar_tables(name),customer_name,public_access_id,status,payment_status,service_charge,discount&id=eq.' + bill.id),
+            supabaseRestAll('bar_order_items?select=id,order_id,product_name,quantity,unit_price,customer_name,billing_only,split_group_id&status=neq.CANCELADO&order_id=eq.' + bill.id + '&order=created_at.desc,id.desc'),
+            supabaseRestAll('bar_financial_entries?select=id,order_id,amount,type,status&type=eq.RECEITA&order_id=eq.' + bill.id + '&order=id.asc')
+          ]);
+        } catch {
+          throw new Error('Não foi possível conferir a conta. Verifique a conexão e tente novamente.');
+        }
+        if (!rows?.[0]) throw new Error(changed);
+        const order = mapBarOrderRow(rows[0]);
+        const active = items.map(mapBarOrderItemRow);
+        const received = entries.map(mapBarFinanceRow).filter(barFinanceIsConfirmed)
+          .reduce((sum, entry) => sum + entry.amount, 0);
+        const fresh = BarBill.snapshot(order, active, barOrderCustomerDetails(order, active), received, bill.service / 100, bill.discount / 100);
+        if (!BarBill.sameBill(bill, fresh)) throw new Error(changed);
+      }
+      if (epoch !== adminSessionEpoch || !BarBill.sameBill(bill, currentBarBill())) throw new Error(changed);
+    }
+
+    async function printBarBillAction() {
+      if (!beginBarAction('print-bill')) return;
+      const button = $('barPrintBillBtn');
+      button.disabled = true;
+      button.setAttribute('aria-busy', 'true');
+      button.querySelector('span').textContent = 'Imprimindo…';
+      try {
+        const bill = currentBarBill();
+        const epoch = adminSessionEpoch;
+        const verify = () => verifyBarBill(bill, epoch);
+        const printer = window.BarFichasPrint;
+        let usb = printer.supportsUSB();
+        try {
+          await printer.printBill(bill, isAdminDemoMode(), verify, usb);
+        } catch (error) {
+          if (!usb || error.mayHavePrinted || !(error.usbUnavailable || error.name === 'AbortError')) throw error;
+          if (!window.confirm('Sem conexão USB com a Knup. Abrir a impressão do sistema?')) return;
+          usb = false;
+          await printer.printBill(bill, isAdminDemoMode(), verify, false);
+        }
+        if (usb) toast('Conta enviada à Knup.');
+      } catch (error) {
+        toast(error.name === 'AbortError' ? 'Impressão cancelada.' : error.message);
+      } finally {
+        finishBarAction('print-bill');
+        button.removeAttribute('aria-busy');
+        button.querySelector('span').textContent = 'Imprimir conta';
+        syncBarBillButton(barOrderById(opsState.selectedBarOrderId));
+      }
+    }
+
     function setBarCommandTab(tab) {
       const order = barOrderById(opsState.selectedBarOrderId);
       const normalized = ['items', 'add', 'checkout'].includes(tab) ? tab : 'items';
@@ -44251,7 +44377,10 @@ const colors = tournamentArtPalette({
         renderBarOrderProductPicker();
         renderBarOrderProductPreview();
       }
-      if (opsState.barCommandTab === 'checkout') updateBarCheckoutPreview(order);
+      if (opsState.barCommandTab === 'checkout') {
+        updateBarCheckoutPreview(order);
+        if (previousTab !== 'checkout' && barBillAvailable(order)) window.BarFichasPrint.prepareUSB();
+      }
       if (previousTab !== opsState.barCommandTab) {
         const body = document.querySelector('#barCommandModal .bar-command-body');
         if (body) {
@@ -44360,6 +44489,7 @@ const colors = tournamentArtPalette({
       $('barOrderDeleteBtn').hidden = !open || hasSplitItems || (barOrderReceivedTotal(order) > 0 && !testOrder);
       const payButton = $('barOrderPayBtn');
       const closeButton = $('barOrderCloseBtn');
+      syncBarBillButton(order);
       payButton.style.display = open ? 'inline-flex' : 'none';
       closeButton.style.display = open ? 'inline-flex' : 'none';
       payButton.disabled = paid;
@@ -54337,8 +54467,13 @@ const colors = tournamentArtPalette({
           return;
         }
       });
-      $('barCheckoutService').addEventListener('input', function () { updateBarCheckoutPreview(); });
-      $('barCheckoutDiscount').addEventListener('input', function () { updateBarCheckoutPreview(); });
+      for (const input of [$('barCheckoutService'), $('barCheckoutDiscount')]) {
+        input.addEventListener('input', function () { updateBarCheckoutPreview(); });
+        // O teclado numérico pode usar ponto. No fechamento, centavos são separados por vírgula.
+        input.addEventListener('change', function () {
+          if (/^\d*\.\d{1,2}$/.test(input.value.trim())) input.value = input.value.trim().replace('.', ',');
+        });
+      }
       $('barCheckoutSplitToggle').addEventListener('change', function () {
         opsState.barCheckoutSplitEnabled = this.checked;
         if (this.checked) opsState.barCheckoutSplitMode = 'equal';
@@ -54623,6 +54758,7 @@ const colors = tournamentArtPalette({
         });
       });
       $('barOrderDeleteBtn').addEventListener('click', deleteBarOrderAction);
+      $('barPrintBillBtn').addEventListener('click', printBarBillAction);
       $('barOrderPayBtn').addEventListener('click', payBarOrderAction);
       $('barOrderCloseBtn').addEventListener('click', closeBarOrderAction);
       $('barQrModalClose').addEventListener('click', closeBarQrModal);

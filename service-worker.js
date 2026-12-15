@@ -1,5 +1,5 @@
 const CACHE_PREFIX = 'ilha-play-v';
-const CACHE_NAME = 'ilha-play-v2026-12-15.0427';
+const CACHE_NAME = 'ilha-play-v2026-12-15.0428';
 const CORE_ASSETS = [
   '/',
   '/index.html',
@@ -17,6 +17,7 @@ const CORE_ASSETS = [
 const OPTIONAL_ASSETS = [
   './adm/',
   './adm/index.html',
+  './adm/bar-bill.js',
   './adm/bar-fichas-print.js',
   './adm/bar-fichas.css',
   './adm/bar-fichas.js',
