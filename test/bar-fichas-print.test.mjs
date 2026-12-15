@@ -148,7 +148,7 @@ test('cancelar o seletor e receber quantidades inválidas não envia dados', asy
   assert.deepEqual(calls, []);
 });
 
-test('a desconexão da Knup exige nova seleção antes da próxima impressão', async () => {
+test('sem consulta de permissões, desconectar a Knup exige nova seleção', async () => {
   const { api, calls, usb, device } = setup();
   await api.printUSB(batch);
   await api.printUSB(batch);
@@ -221,4 +221,88 @@ test('cada ficha separa o nome da apresentação, prioriza a venda e não imprim
     assert.ok(!texts.join(' ').toUpperCase().includes('RECEITA'));
     assert.equal(texts.filter(t => t === '2ª VIA').length, cases.length);
   }
+});
+
+test('a Knup autorizada é reconhecida após recarregar sem abrir USB até o clique', async () => {
+  const { api, calls, device, usb } = setup();
+  usb.getDevices = async () => [{ vendorId: 1, productId: 20497 }, device, { vendorId: 1046, productId: 2 }];
+  await api.prepareUSB();
+  assert.deepEqual(calls, []);
+  await api.printUSB(batch, () => calls.push('verify'));
+  assert.deepEqual(calls, ['open', 'claim', 'verify', 'send', 'release', 'close']);
+  await api.printUSB(batch);
+  assert.equal(calls.filter(c => c === 'send').length, 2);
+  assert.ok(!calls.includes('select'));
+  const reload = setup();
+  reload.usb.getDevices = async () => [reload.device];
+  await reload.api.printUSB(batch);
+  assert.deepEqual(reload.calls, ['open', 'claim', 'send', 'release', 'close']);
+});
+
+test('sem Knup única disponível, o seletor USB abre dentro do clique e apenas uma vez', async () => {
+  for (const scenario of ['nenhuma', 'outra', 'duas', 'erro']) {
+    const { api, calls, device, usb } = setup();
+    usb.getDevices = async () => {
+      if (scenario === 'erro') throw new Error('Consulta indisponível');
+      if (scenario === 'outra') return [{ ...device, productId: 3 }];
+      if (scenario === 'duas') return [device, { ...device }];
+      return [];
+    };
+    await api.prepareUSB();
+    assert.deepEqual(calls, []);
+    const printing = api.printUSB(batch);
+    assert.deepEqual(calls, ['select']);
+    await printing;
+    await api.prepareUSB();
+    await api.printUSB(batch);
+    assert.equal(calls.filter(c => c === 'select').length, 1);
+  }
+});
+
+test('mudanças na conexão invalidam a escolha anterior e só o clique imprime', async () => {
+  const { api, calls, device, usb } = setup();
+  const second = { ...device };
+  let devices = [device];
+  usb.getDevices = async () => devices;
+  await api.prepareUSB();
+  devices = [device, second];
+  usb.connect({ device: second });
+  assert.deepEqual(calls, []);
+  await api.printUSB(batch);
+  assert.equal(calls[0], 'select');
+  usb.disconnect({ device });
+  devices = [device];
+  usb.connect({ device });
+  assert.equal(calls.filter(c => c === 'send').length, 1);
+  await api.printUSB(batch);
+  assert.equal(calls.filter(c => c === 'send').length, 2);
+  assert.equal(calls.filter(c => c === 'select').length, 1);
+});
+
+test('consulta lenta não substitui a escolha manual e não atrasa o seletor do clique', async () => {
+  const { api, calls, device, usb } = setup();
+  let finish;
+  usb.getDevices = () => new Promise(resolve => { finish = resolve; });
+  const waiting = api.prepareUSB();
+  const printing = api.printUSB(batch);
+  assert.deepEqual(calls, ['select']);
+  finish([{ ...device, open() { throw new Error('Resultado atrasado'); } }]);
+  await waiting;
+  await printing;
+  await api.printUSB(batch);
+  assert.equal(calls.filter(c => c === 'send').length, 2);
+});
+
+test('acesso USB negado não consulta dispositivos e falha de driver não reenvia pelo sistema', async () => {
+  const { api, document, calls, device, usb } = setup();
+  usb.getDevices = async () => { calls.push('lookup'); return [device]; };
+  document.permissionsPolicy = { allowsFeature: () => false };
+  await api.prepareUSB();
+  await assert.rejects(api.printUSB(batch), /Chrome/);
+  assert.deepEqual(calls, []);
+  delete document.permissionsPolicy;
+  device.open = () => { throw new DOMException('Access denied', 'SecurityError'); };
+  await api.prepareUSB();
+  await assert.rejects(api.printUSB(batch), /Outra impressora/);
+  assert.deepEqual(calls, ['lookup']);
 });
