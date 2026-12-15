@@ -31,13 +31,6 @@
     };
   }
 
-  function testReceipt(items) {
-    if (!items.length || items.some(item => !item.name?.trim() || !Number.isSafeInteger(item.quantity) || item.quantity < 1)) {
-      throw new Error('Confira os produtos do teste.');
-    }
-    return { number: 'TESTE', ...timestamp(new Date()), items, test: true };
-  }
-
   // Fichas válidas vêm apenas da venda paga, nunca do carrinho ou do catálogo.
   function receipt(order, rows) {
     if (!paid(order) || !order.id || !order.closedAt || !Number.isFinite(Date.parse(order.closedAt))) {
@@ -65,21 +58,20 @@
         '<span class="bar-command-unified-copy"><span class="bar-command-unified-heading"><strong>Fichas de evento</strong></span>' +
         '<small>' + count + (count === 1 ? ' venda hoje' : ' vendas hoje') + '</small></span></button>' +
       '<div class="bar-command-unified-footer"><div class="bar-counter-command-actions">' +
-        '<button class="bar-counter-command-action" type="button" data-bar-counter-open="fichas">Vender fichas</button>' +
+        '<button class="bar-counter-command-action" type="button" data-bar-counter-open="fichas"><svg aria-hidden="true"><use href="#bar-icon-plus"></use></svg>Vender fichas</button>' +
         '<button class="bar-counter-command-action is-history" type="button" data-bar-counter-history-open="fichas" aria-label="Histórico de fichas">Histórico</button></div>' +
         '<div class="bar-command-unified-side"><b class="bar-command-unified-value">' + total + '</b><small>em fichas hoje</small></div></div></article>';
   }
 
-  function show(receiptData, { copy, demo, payment, amount, verify, next, onTestSent, productById }) {
+  function show(receiptData, { copy, demo, payment, amount, verify, next, productById }) {
     const dialog = document.getElementById('barFichasDialog');
     if (dialog.open) return;
-    const test = receiptData.test === true;
-    dialog.classList.toggle('is-test', test);
     const get = name => dialog.querySelector('[data-fichas="' + name + '"]');
     const primary = get('print');
     const alternative = get('system');
     const status = get('status');
     const usb = window.BarFichasPrint.supportsUSB();
+    if (usb) window.BarFichasPrint.prepareUSB();
     const count = receiptData.items.reduce((n, item) => n + item.quantity, 0);
     const batch = {
       number: receiptData.number, date: receiptData.date, time: receiptData.time,
@@ -92,14 +84,13 @@
           description: matches ? product.notes : '', category: matches ? product.category : ''
         };
       }),
-      copy: !test && copy, demo: test || demo
+      copy, demo
     };
     let busy = false;
-    get('heading').textContent = test ? 'Teste de impressão' : copy ? 'Segunda via' : 'Pagamento registrado';
-    get('meta').textContent = test ? 'Fichas sem valor de troca. O teste não registra venda, baixa estoque nem envia pedidos à cozinha.'
-      : 'Pedido #' + batch.number + ' · ' + batch.date + ' às ' + batch.time;
-    get('amount').textContent = test ? '' : amount;
-    get('payment').textContent = test ? '' : payment;
+    get('heading').textContent = copy ? 'Segunda via' : 'Pagamento registrado';
+    get('meta').textContent = 'Pedido #' + batch.number + ' · ' + batch.date + ' às ' + batch.time;
+    get('amount').textContent = amount;
+    get('payment').textContent = payment;
     get('items').replaceChildren(...batch.items.map(item => {
       const li = document.createElement('li');
       const qty = document.createElement('b');
@@ -108,26 +99,25 @@
       return li;
     }));
     get('count').textContent = count + (count === 1 ? ' ficha' : ' fichas');
-    get('next').textContent = test ? 'Voltar' : copy ? 'Voltar ao histórico' : 'Nova venda';
+    get('next').textContent = copy ? 'Voltar ao histórico' : 'Nova venda';
     get('next').onclick = () => {
       if (busy) return;
       dialog.close();
-      if (!test && !copy) next();
+      if (!copy) next();
     };
     get('close').onclick = () => { if (!busy) dialog.close(); };
     dialog.oncancel = event => { if (busy) event.preventDefault(); };
     alternative.hidden = !usb;
-    primary.textContent = test ? 'Imprimir teste' : copy ? 'Imprimir 2ª via' : 'Imprimir fichas';
+    primary.textContent = copy ? 'Imprimir 2ª via' : 'Imprimir fichas';
     get('device').textContent = usb ? 'Knup USB · LABEL-9X20' : 'Impressora do sistema · 58 × 59 mm';
     status.textContent = copy ? 'Confira as fichas anteriores antes de emitir outra via.' :
-      (usb ? 'Na primeira impressão, selecione a Knup.' : 'Para imprimir direto na Knup, abra o ADM Bar no Chrome do computador.');
+      (usb ? 'Se o Chrome pedir, selecione a Knup. No Windows, você também pode usar “Outra impressora”.' : 'Para imprimir direto na Knup, abra o ADM Bar no Chrome do computador.');
     status.classList.remove('is-error');
 
     async function print(useUSB) {
       if (busy || !dialog.open) return;
       if (batch.copy && !window.confirm('Imprimir segunda via das fichas do pedido #' + batch.number + '? A venda não será cobrada novamente.')) return;
       busy = true;
-      let testSent = false;
       dialog.querySelectorAll('button').forEach(button => { button.disabled = true; });
       status.classList.remove('is-error');
       status.textContent = 'Preparando as fichas…';
@@ -139,27 +129,19 @@
             throw new Error('Venda alterada. Confira o histórico antes de imprimir.');
           }
         });
-        if (test) {
-          onTestSent();
-          testSent = true;
-          primary.textContent = 'Repetir teste';
-          get('next').textContent = 'Concluir';
-          status.textContent = 'Confira a impressão. O carrinho foi limpo sem registrar venda.';
-        } else {
-          batch.copy = true;
-          status.textContent = useUSB ? 'Fichas enviadas à Knup. Confira a saída.' : 'Confira a impressão antes de emitir outra via.';
-        }
+        batch.copy = true;
+        status.textContent = useUSB ? 'Fichas enviadas à Knup. Confira a saída.' : 'Confira a impressão antes de emitir outra via.';
       } catch (error) {
-        if (error.mayHavePrinted && !test) batch.copy = true;
+        if (error.mayHavePrinted) batch.copy = true;
         status.classList.toggle('is-error', error.name !== 'AbortError');
         const cancelled = error.name === 'AbortError';
         status.textContent = (cancelled ? 'Impressão cancelada.' : error.message || 'Falha na impressão.') +
-          (test ? ' Nenhuma venda registrada.' : cancelled ? ' O pagamento continua registrado.' : ' Não repita a venda.');
+          (cancelled ? ' O pagamento continua registrado.' : ' Não repita a venda.');
       } finally {
         busy = false;
         dialog.querySelectorAll('button').forEach(button => { button.disabled = false; });
         if (batch.copy) primary.textContent = 'Imprimir 2ª via';
-        if (testSent || batch.copy) get('next').focus();
+        if (batch.copy) get('next').focus();
       }
     }
     primary.onclick = () => print(usb);
@@ -168,5 +150,5 @@
     primary.focus();
   }
 
-  window.BarFichas = { isSale, paid, receipt, testReceipt, note, encodeNote, maxNote: 500 - marker.length - 1, card, show };
+  window.BarFichas = { isSale, paid, receipt, note, encodeNote, maxNote: 500 - marker.length - 1, card, show };
 })();

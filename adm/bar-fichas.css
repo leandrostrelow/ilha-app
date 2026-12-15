@@ -34,24 +34,9 @@
   grid-template-columns: minmax(164px, auto) minmax(170px, 1fr) auto auto;
 }
 .bar-fichas-date[hidden], #barFichasDialog [hidden] { display: none !important; }
-#barFichasTestBtn, #barFichasTestReason {
-  background: #e4f5ff;
-  border: 1px solid #96c8e7;
-  border-radius: 9px;
-  padding: 7px 9px;
-  cursor: pointer;
-  color: #094974;
-  font: 750 12px/1.25 system-ui, sans-serif;
-}
-#barFichasTestBtn { margin-left: auto; }
-#barFichasTestReason { justify-self: start; }
 #barCounterCancelModal #barCounterCancelSaleLabel { display: block; margin-top: 5px; color: #d4e7f9; }
-#barFichasTestBtn:disabled, #barFichasTestReason:disabled { opacity: .55; cursor: default; }
-#barFichasTestBtn[hidden], #barFichasTestReason[hidden] { display: none !important; }
 #barCounterSaleModal.is-fichas .bar-counter-cart-head { gap: 6px; flex-wrap: wrap; }
 #barCounterSaleModal.is-fichas .bar-counter-history-actions [data-bar-counter-sale-cancel] { background: #fff1f2; color: #ac1a2d; }
-#barFichasDialog.is-test [data-fichas="meta"] { background: #fff2cf; border-radius: 8px; color: #704600; padding: 10px; font-weight: 700; }
-#barFichasDialog.is-test header svg { display: none; }
 .bar-fichas-date input { min-width: 0; width: 100%; min-height: 40px; border: 0; background: transparent; font: inherit; color: #123554; }
 .bar-counter-history-actions button[data-bar-fichas-copy] {
   grid-column: 1 / -1;
@@ -152,4 +137,98 @@
   #barCounterSaleModal.is-fichas .bar-counter-complete { white-space: normal; padding-inline: 10px; }
   #barCounterSaleModal.is-fichas .bar-counter-complete span { font-size: 12px; }
   #barCounterSaleModal.is-fichas .bar-counter-modal-tab { padding-inline: 6px; font-size: 12px; }
+}
+
+/* Os atalhos não compartilham a altura das linhas da grade de comandas. */
+#barCommandBoardPanel .bar-command-board-section { container: command-board / inline-size; }
+#barLooseCommandBoard:empty { display: none; }
+#barSalesShortcuts {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 9px;
+}
+#barSalesShortcuts .bar-counter-command-card {
+  min-height: 0;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-rows: auto auto;
+  gap: 8px;
+  align-items: center;
+  padding: 9px 11px;
+  border-left-width: 4px;
+  box-shadow: 0 3px 9px #152c3d12;
+}
+#barSalesShortcuts .bar-command-unified-main {
+  grid-column: 1 / -1;
+  grid-row: 1;
+  align-self: center;
+  gap: 6px;
+}
+#barSalesShortcuts .bar-command-unified-footer { display: contents; }
+#barSalesShortcuts .bar-command-unified-side { grid-area: 1 / 2; align-items: end; }
+#barSalesShortcuts .bar-command-unified-side small { display: none; }
+#barSalesShortcuts .bar-command-unified-side b { font-size: 13px; }
+body.bar-values-visible #barSalesShortcuts .bar-command-unified-main,
+body:not(.bar-admin-surface) #barSalesShortcuts .bar-command-unified-main { grid-column: 1; }
+#barSalesShortcuts .bar-command-unified-main small { font-size: 11px; font-weight: 600; }
+#barSalesShortcuts .bar-counter-command-actions {
+  grid-area: 2 / 1 / 3 / -1;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+#barSalesShortcuts .bar-counter-command-action {
+  min-height: 32px;
+  font-size: 12px;
+  padding: 5px 6px;
+  border-radius: 7px;
+  gap: 4px;
+}
+#barSalesShortcuts .bar-counter-command-action svg { width: 14px; height: 14px; }
+#barCounterCancelPin { width: 100%; min-height: 44px; font-size: 16px; letter-spacing: .24em; }
+#barCounterCancelPin::placeholder { letter-spacing: normal; }
+#barCounterPinError { color: #a61b33; font-size: 13px; text-transform: none; letter-spacing: normal; }
+#barCounterPinError:empty { display: none; }
+
+@container command-board (min-width: 1230px) {
+  #barSalesShortcuts .bar-counter-command-card { grid-template-rows: auto; padding: 11px; }
+  #barSalesShortcuts .bar-command-unified-main { grid-column: 1; }
+  #barSalesShortcuts .bar-counter-command-actions { grid-area: 1 / 2 / 3 / 3; }
+  #barSalesShortcuts .bar-counter-command-action { min-height: 38px; padding-inline: 9px; }
+  #barSalesShortcuts .bar-command-unified-side { grid-area: 2 / 1; padding-left: 34px; align-items: start; }
+}
+@container command-board (max-width: 949px) {
+  #barSalesShortcuts .bar-day-use-card strong span { display: none; }
+  #barSalesShortcuts .bar-counter-command-action { font-size: 11px; }
+  #barSalesShortcuts .bar-command-unified-main strong { font-size: 13px; }
+  #barSalesShortcuts .bar-command-unified-main small { font-size: 10px; }
+  #barSalesShortcuts .bar-command-unified-side { grid-area: 2 / 1 / 3 / -1; align-items: start; }
+  #barSalesShortcuts .bar-counter-command-actions { grid-row: 3; }
+  #barSalesShortcuts .bar-counter-command-card { gap: 5px; }
+}
+@container command-board (min-width: 600px) and (max-width: 739px) {
+  #barSalesShortcuts .bar-counter-command-action svg { display: none; }
+  #barSalesShortcuts .bar-counter-command-action { padding-inline: 2px; }
+  #barSalesShortcuts .bar-counter-command-card { padding-inline: 7px; }
+  #barSalesShortcuts .bar-command-unified-main { grid-template-columns: minmax(0, 1fr); }
+  #barSalesShortcuts .bar-command-unified-icon { display: none; }
+}
+@container command-board (max-width: 599px) {
+  #barSalesShortcuts { grid-template-columns: 1fr; gap: 6px; }
+  #barSalesShortcuts .bar-counter-command-card {
+    grid-template-columns: minmax(0, 1fr) minmax(169px, 47%);
+    grid-template-rows: auto;
+    padding: 7px 8px;
+    gap: 4px;
+  }
+  #barSalesShortcuts .bar-command-unified-main { grid-column: 1; }
+  #barSalesShortcuts .bar-command-unified-side { grid-area: 2 / 1; padding-left: 34px; }
+  #barSalesShortcuts .bar-counter-command-actions { grid-area: 1 / 2 / 3 / 3; gap: 5px; }
+  #barSalesShortcuts .bar-counter-command-action { min-height: 39px; padding-inline: 3px; }
+  #barSalesShortcuts .bar-counter-command-action svg { display: none; }
+}
+@container command-board (max-width: 369px) {
+  #barSalesShortcuts .bar-counter-command-card { grid-template-columns: minmax(0, 1fr) min(165px, 53%); }
+  #barSalesShortcuts .bar-command-unified-main { grid-template-columns: minmax(0, 1fr); }
+  #barSalesShortcuts .bar-command-unified-icon { display: none; }
+  #barSalesShortcuts .bar-command-unified-side { padding-left: 0; }
+  #barSalesShortcuts .bar-counter-command-action { font-size: 10px; }
+  #barSalesShortcuts .bar-counter-command-actions { grid-template-columns: 1.15fr 1fr; }
 }

@@ -7,11 +7,43 @@
   const knupLeft = (104 * dotsPerMm - width) / 2 - 28;
   const extraFeedMm = 18;
   const printer = { vendorId: 1046, productId: 20497 };
-  let selected, watchingDisconnect = false;
+  let selected, discovery, watchingUSB = false;
 
   function supportsUSB() {
     const policy = document.permissionsPolicy || document.featurePolicy;
     return Boolean(window.isSecureContext && policy?.allowsFeature?.('usb') !== false && navigator.usb?.requestDevice);
+  }
+
+  function isKnup(device) {
+    return device?.vendorId === printer.vendorId && device.productId === printer.productId;
+  }
+
+  function watchUSB() {
+    if (watchingUSB) return;
+    navigator.usb.addEventListener?.('disconnect', ({ device }) => {
+      if (isKnup(device)) discovery = null;
+      if (selected === device) selected = null;
+    });
+    navigator.usb.addEventListener?.('connect', ({ device }) => {
+      // Uma segunda Knup torna ambígua a seleção automática anterior.
+      if (isKnup(device)) discovery = selected = null;
+    });
+    watchingUSB = true;
+  }
+
+  // Consultar só as permissões existentes ao abrir o diálogo, sem abrir o USB.
+  async function prepareUSB() {
+    if (!supportsUSB() || selected || !navigator.usb.getDevices) return;
+    watchUSB();
+    const scan = {};
+    discovery = scan;
+    try {
+      const matching = (await navigator.usb.getDevices()).filter(isKnup);
+      // Uma conexão, desconexão ou novo diálogo invalida a consulta anterior.
+      if (matching.length === 1) scan.device = matching[0];
+    } catch {
+      // Se a consulta falhar, o operador ainda pode escolher no clique.
+    }
   }
 
   function unitCount(batch) {
@@ -214,24 +246,24 @@
   async function printUSB(batch, verifySale) {
     const total = unitCount(batch);
     if (!supportsUSB()) throw new Error('Use o Chrome no computador ou a opção de impressão do sistema.');
+    watchUSB();
     if (!selected) {
-      // O seletor precisa abrir no clique do operador, antes de carregar a imagem.
+      if (!discovery && navigator.usb.getDevices) await prepareUSB();
+      selected = discovery?.device;
+      discovery = null;
+    }
+    if (!selected) {
+      // Sem escolha inequívoca, preserve o clique antes de carregar a logo ou validar.
       try { selected = await navigator.usb.requestDevice({ filters: [printer] }); }
       catch (error) {
         if (error.name === 'NotFoundError') throw new DOMException('Seleção de impressora cancelada.', 'AbortError');
-        throw new Error('Não foi possível acessar a Knup. Confira a permissão USB do navegador.');
+        throw new Error('Confira a permissão USB da Knup ou use “Outra impressora” com o driver do sistema.');
       }
-    }
-    if (!watchingDisconnect) {
-      navigator.usb.addEventListener?.('disconnect', event => {
-        if (selected === event.device) selected = null;
-      });
-      watchingDisconnect = true;
     }
     const device = selected;
     let claimed, checkingSale = false;
     try {
-      if (device.vendorId !== printer.vendorId || device.productId !== printer.productId) {
+      if (!isKnup(device)) {
         throw new Error('Selecione a impressora Knup LABEL-9X20.');
       }
       const draw = await renderer(batch);
@@ -239,7 +271,7 @@
       if (!device.configuration) await device.selectConfiguration(1);
       const iface = device.configuration.interfaces.find(entry => entry.alternate.interfaceClass === 7);
       const endpoint = iface?.alternate.endpoints.find(e => e.direction === 'out' && e.type === 'bulk');
-      if (!endpoint) throw new Error('A impressora não tem a saída USB esperada para a Knup.');
+      if (!endpoint) throw new Error('A impressora não tem a saída USB esperada para a Knup. Tente “Outra impressora”.');
       await device.claimInterface(iface.interfaceNumber);
       claimed = iface.interfaceNumber;
       if (verifySale) {
@@ -251,7 +283,7 @@
     } catch (error) {
       selected = null;
       if (checkingSale || error.mayHavePrinted || error.name === 'Error') throw error;
-      throw new Error('Knup indisponível. Confira o cabo USB e se outra aplicação está usando a impressora.');
+      throw new Error('Knup indisponível. Confira o cabo USB ou use “Outra impressora” com o driver do sistema.');
     } finally {
       try {
         if (claimed !== undefined) await device.releaseInterface(claimed);
@@ -297,5 +329,5 @@
     }
   }
 
-  window.BarFichasPrint = { supportsUSB, printUSB, printBrowser };
+  window.BarFichasPrint = { supportsUSB, prepareUSB, printUSB, printBrowser };
 })();
