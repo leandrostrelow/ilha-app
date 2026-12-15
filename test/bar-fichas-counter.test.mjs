@@ -23,6 +23,7 @@ const functions = [
   'cancelBarCounterSaleAction', 'barFinanceIsSettled', 'barFinanceIsConfirmed', 'barReceivedPaymentsForOrder',
   'barDayClosingPaymentsForOrder', 'barDayClosingAmountForOrder', 'setBarCounterMode',
   'barItemsForOrder', 'openBarFichasReceipt', 'verifiedBarFichasReceipt', 'mapBarOrderItemRow',
+  'openBarFichasTest', 'resetBarCounterSaleFields',
 ];
 const actions = new vm.Script(functions.map(source).join('\n'));
 
@@ -191,6 +192,36 @@ test('modo demonstração vende, edita e cancela fichas no mesmo pedido sem soma
   assert.equal(writes.length, 0);
 });
 
+test('exclusão confirmada remove pedido e recebimento dos totais mesmo com leitura anterior ao estorno', async () => {
+  const { context, data, state, $, writes, product, errors } = setup();
+  await context.completeBarCounterSaleAction();
+  const [order] = data.barOrders;
+  order.updatedAt = '2026-12-19T14:01:00Z';
+  state.barCounterCancelOrderId = order.id;
+  state.barCounterCancelUpdatedAt = order.updatedAt;
+  $('barCounterCancelReason').value = 'Teste de impressão';
+  data.barFinance.push({ orderId:order.id, status:'RECEBIDO', amount:20 }, { orderId:'outra', status:'RECEBIDO', amount:7 });
+  context.loadBarData = async () => false;
+  context.loadBarCounterHistoryData = async () => false;
+  context.supabaseRest = async (path, {body}) => {
+    writes.push({path,body});
+    return [{ id:order.id, source:'BALCAO', status:'CANCELADA', payment_status:'CANCELADO', notes:order.notes,
+      closed_at:order.closedAt, counter_cancel_reason:body.p_reason, counter_cancelled_at:order.updatedAt, total:20 }];
+  };
+  await Promise.all([context.cancelBarCounterSaleAction(), context.cancelBarCounterSaleAction()]);
+  assert.deepEqual(errors, []);
+  assert.equal(writes.length, 2);
+  assert.equal(writes[1].path, 'rpc/bar_cancel_counter_sale');
+  assert.equal(writes[1].body.p_reason, 'Teste de impressão');
+  assert.equal(writes[1].body.p_expected_updated_at, '2026-12-19T14:01:00Z');
+  assert.equal(order.status, 'CANCELADA');
+  assert.equal(data.barOrderItems[0].status, 'CANCELADO');
+  assert.equal(data.barFinance[0].status, 'CANCELADO');
+  assert.equal(data.barFinance[1].status, 'RECEBIDO');
+  assert.equal(product.stock, 10, 'a devolução ao estoque é executada no banco uma única vez');
+  assert.equal(context.barDayClosingAmountForOrder(order, 'TODOS'), 0);
+});
+
 test('histórico de fichas cruza o dia operacional às 06h, pagamento, status e busca sem perder vendas no balcão', () => {
   const { context, state, data } = setup();
   function add(id, changes = {}) {
@@ -220,7 +251,47 @@ test('histórico de fichas cruza o dia operacional às 06h, pagamento, status e 
   context.setBarCounterMode(true);
   assert.equal(state.barCounterHistoryDate, context.barOperationalDateString());
   state.barCounterHistoryDate = '';
+  assert.equal(state.barCounterHistoryStatus, 'FECHADA');
+  assert.deepEqual(ids(), ['amanha', 'debito', 'ficha']);
+  state.barCounterHistoryStatus = 'CANCELADA';
+  assert.deepEqual(ids(), ['cancelada']);
+  state.barCounterHistoryStatus = 'TODOS';
   assert.deepEqual(ids(), ['amanha', 'cancelada', 'debito', 'ficha']);
+});
+
+test('impressão de teste com caixa conectado não cria venda, pedido de cozinha, estoque ou recebimento', async () => {
+  const { context, data, receipts, state, writes, errors } = setup();
+  const snack = { id: randomUUID(), name: 'Porção', category: 'Porções', stock: 10 };
+  data.barProducts.push(snack);
+  state.barCounterCart.push({ productId: snack.id, quantity: 2 });
+  const before = JSON.stringify(data);
+  context.openBarFichasTest();
+  assert.deepEqual(errors, []);
+  assert.equal(receipts.length, 1);
+  const testPrint = receipts[0];
+  assert.equal(testPrint.order.test, true);
+  assert.equal(testPrint.order.number, 'TESTE');
+  assert.equal(testPrint.order.id, undefined);
+  assert.deepEqual(Array.from(testPrint.order.items, item => item.quantity), [5, 2]);
+  assert.equal(await testPrint.verify(), testPrint.order);
+  assert.equal(state.barCounterCart.length, 2);
+  testPrint.onTestSent();
+  assert.equal(state.barCounterCart.length, 0);
+  assert.equal(JSON.stringify(data), before);
+  assert.deepEqual(writes, []);
+  context.adminSessionEpoch++;
+  assert.throws(testPrint.verify, /Sessão alterada/);
+});
+
+test('não mistura teste com edição, balcão normal ou venda em andamento', () => {
+  for (const patch of [{barCounterFichas:false}, {barCounterEditingOrderId:'123'}, {barCounterSaving:true},
+    {barCounterRequestId:randomUUID()}, {barCounterCart:[]}]) {
+    const { context, state, receipts, writes } = setup();
+    Object.assign(state, patch);
+    context.openBarFichasTest();
+    assert.equal(receipts.length, 0);
+    assert.equal(writes.length, 0);
+  }
 });
 
 test('venda comum mantém observação original e não abre impressão', async () => {
