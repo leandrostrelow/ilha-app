@@ -24466,13 +24466,30 @@
     </div>
 
     <span id="barNewOrderModalHome" hidden></span>
+    <dialog id="barFichasDialog" aria-labelledby="barFichasHeading">
+      <header><span><svg aria-hidden="true"><use href="#bar-icon-check"></use></svg> Fichas de evento</span>
+        <button type="button" data-fichas="close" aria-label="Fechar impressão">×</button>
+      </header>
+      <div class="bar-fichas-content">
+        <h2 id="barFichasHeading" data-fichas="heading"></h2>
+        <div data-fichas="meta"></div>
+        <ul data-fichas="items"></ul>
+        <div class="bar-fichas-total"><span data-fichas="count"></span><span data-fichas="payment"></span><strong data-fichas="amount"></strong></div>
+        <div class="bar-fichas-buttons">
+          <button type="button" data-fichas="print">Imprimir fichas</button>
+          <button type="button" data-fichas="next">Nova venda</button>
+        </div>
+        <div class="bar-fichas-device"><span data-fichas="device"></span><button type="button" data-fichas="system">Outra impressora</button></div>
+        <div data-fichas="status" role="status"></div>
+      </div>
+    </dialog>
     <div class="admin-modal-overlay" id="barCounterSaleModal" aria-hidden="true">
       <div class="admin-modal bar-counter-sale-modal" role="dialog" aria-modal="true" aria-labelledby="barCounterSaleTitle">
         <div class="admin-modal-head bar-counter-modal-head">
           <div class="bar-counter-modal-heading">
-            <div><span class="bar-counter-kicker">BALCÃO RÁPIDO</span><h2 id="barCounterSaleTitle">Nova venda</h2><div class="muted" id="barCounterModalDescription">Escolha os itens e informe como recebeu.</div></div>
+            <div><span class="bar-counter-kicker" id="barCounterKicker">BALCÃO RÁPIDO</span><h2 id="barCounterSaleTitle">Nova venda</h2><div class="muted" id="barCounterModalDescription">Escolha os itens e informe como recebeu.</div></div>
             <div class="bar-counter-modal-tabs" role="tablist" aria-label="Balcão rápido">
-              <button class="bar-counter-modal-tab is-active" type="button" id="barCounterSaleTab" role="tab" aria-selected="true" aria-controls="barCounterSalePanel" data-bar-counter-modal-tab="sale"><svg aria-hidden="true"><use href="#bar-icon-plus"></use></svg>Nova venda</button>
+              <button class="bar-counter-modal-tab is-active" type="button" id="barCounterSaleTab" role="tab" aria-selected="true" aria-controls="barCounterSalePanel" data-bar-counter-modal-tab="sale"><svg aria-hidden="true"><use href="#bar-icon-plus"></use></svg><span>Nova venda</span></button>
               <button class="bar-counter-modal-tab" type="button" id="barCounterHistoryTab" role="tab" aria-selected="false" aria-controls="barCounterHistoryPanel" data-bar-counter-modal-tab="history"><svg aria-hidden="true"><use href="#admin-icon-receipt"></use></svg>Histórico</button>
             </div>
           </div>
@@ -24501,6 +24518,7 @@
         </div>
         <div class="admin-modal-body bar-counter-history-body" id="barCounterHistoryPanel" role="tabpanel" aria-labelledby="barCounterHistoryTab" hidden>
           <div class="bar-counter-history-tools">
+            <label class="bar-counter-history-filter bar-fichas-date" hidden><span>Dia</span><input type="date" id="barCounterHistoryDate" aria-label="Dia do bar, a partir das 6h" /></label>
             <label class="bar-counter-search" for="barCounterHistorySearch"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="m20 20-4-4"></path></svg><input id="barCounterHistorySearch" type="search" placeholder="Buscar por número, item ou observação" autocomplete="off" /></label>
             <label class="bar-counter-history-filter" for="barCounterHistoryStatus"><span>Status</span><select id="barCounterHistoryStatus"><option value="TODOS">Todas</option><option value="FECHADA">Concluídas</option><option value="CANCELADA">Canceladas</option></select></label>
             <label class="bar-counter-history-filter" for="barCounterHistoryPayment"><span>Pagamento</span><select id="barCounterHistoryPayment"><option value="TODOS">Todas as formas</option><option value="CARTAO_CREDITO">Cartão de crédito</option><option value="CARTAO_DEBITO">Cartão de débito</option><option value="PIX">Pix</option><option value="DINHEIRO">Dinheiro</option><option value="CARTAO">Cartão — tipo não informado</option><option value="SEM_FORMA">Forma não informada</option><option value="OUTROS">Outras formas</option></select></label>
@@ -26478,6 +26496,9 @@
   <script src="/adm/leads.js"></script>
   <script src="/adm/events.js?v=20261007-casal"></script>
   <link rel="stylesheet" href="/adm/day-use.css">
+  <link rel="stylesheet" href="/adm/bar-fichas.css">
+  <script src="/adm/bar-fichas-print.js"></script>
+  <script src="/adm/bar-fichas.js"></script>
   <link rel="stylesheet" href="/adm/monthly-receipts.css?v=20261009-1">
   <script src="/adm/monthly-receipts.js?v=20261009-1"></script>
   <script src="/adm/monthly-reconciliation.js"></script>
@@ -33789,6 +33810,8 @@ const colors = tournamentArtPalette({
       barOrderCart: [],
       barOrderCartSaving: false,
       barCounterCart: [],
+      barCounterFichas: false,
+      barCounterHistoryDate: '',
       barCounterSearch: '',
       barCounterCategory: '__all__',
       barCounterPaymentMethod: 'PIX',
@@ -39777,14 +39800,16 @@ const colors = tournamentArtPalette({
     }
 
     function barCounterCommandCard() {
-      const orders = barCounterTodayOrders();
+      const today = barCounterTodayOrders();
+      const orders = today.filter(order => !BarFichas.isSale(order));
+      const tickets = today.filter(BarFichas.isSale);
       const count = orders.length;
       const total = orders.reduce(function (sum, order) { return sum + barOrderTotal(order); }, 0);
       const countLabel = count + (count === 1 ? ' venda hoje' : ' vendas hoje');
       return '<article class="bar-command-unified-card bar-counter-command-card has-money-value">' +
         '<button class="bar-command-unified-main" type="button" data-bar-counter-open aria-label="Abrir nova venda no balcão"><span class="bar-command-unified-icon" aria-hidden="true"><svg><use href="#admin-icon-receipt"></use></svg></span><span class="bar-command-unified-copy"><span class="bar-command-unified-heading"><strong>Balcão rápido</strong></span><small>' + escapeHtml(countLabel) + '</small></span></button>' +
         '<div class="bar-command-unified-footer"><div class="bar-counter-command-actions"><button class="bar-counter-command-action" type="button" data-bar-counter-open><svg aria-hidden="true"><use href="#bar-icon-plus"></use></svg>Nova venda</button><button class="bar-counter-command-action is-history" id="barCounterHistoryBtn" type="button" data-bar-counter-history-open><svg aria-hidden="true"><use href="#admin-icon-receipt"></use></svg>Histórico</button></div><div class="bar-command-unified-side"><b class="bar-command-unified-value">' + money(total) + '</b><small>em vendas hoje</small></div></div>' +
-      '</article>';
+      '</article>' + BarFichas.card(tickets.length, money(tickets.reduce((sum, order) => sum + barOrderTotal(order), 0)));
     }
 
     function barDayUseContext() {
@@ -42500,7 +42525,7 @@ const colors = tournamentArtPalette({
           const payments = barDayClosingPaymentsForOrder(order, paymentFilter);
           const showParts = barReceivedPaymentsForOrder(order).length > 1;
           const counterSale = String(order.source || '').toUpperCase() === 'BALCAO';
-          const paymentNote = String(order.notes || '').trim();
+          const paymentNote = BarFichas.note(order);
           const paymentBadges = payments.map(function (payment) {
             return '<span class="bar-closed-order-payment-part">' + barPaymentMethodBadge(payment.paymentMethod) + (showParts ? '<strong>' + money(payment.amount) + '</strong>' : '') + '</span>';
           }).join('');
@@ -42508,7 +42533,7 @@ const colors = tournamentArtPalette({
             ? 'Balcão | Venda #' + escapeHtml(order.commandNumber || '')
             : escapeHtml(barTableLabel(order)) + ' | Comanda #' + escapeHtml(order.commandNumber || '');
           const trailingAction = counterSale
-            ? '<span class="ops-pill good">Balcão</span>'
+            ? '<span class="ops-pill good">' + (BarFichas.isSale(order) ? 'Fichas' : 'Balcão') + '</span>'
             : '<button class="small-btn bar-closed-order-reopen" type="button" data-bar-order-reopen="' + escapeHtml(order.id) + '">Reabrir comanda</button>';
           return '<article class="bar-finance-row bar-closed-order-row"><div class="bar-finance-copy"><strong>' + title + '</strong><small>' + escapeHtml(barDateTimeLabel(order.closedAt || order.openedAt)) + '</small>' + (counterSale ? '<small>' + escapeHtml(barCounterOrderItemSummary(order.id) || 'Venda rápida') + '</small>' : '') + (paymentNote ? '<small class="bar-closed-order-note"><span>Obs.:</span> ' + escapeHtml(paymentNote) + '</small>' : '') + '</div><div class="bar-row-actions"><span class="bar-closed-order-payment-list">' + paymentBadges + '</span>' + barStatusPill(order.paymentStatus) + '<span class="bar-closed-order-total"><small>Total</small><strong>' + money(barOrderTotal(order)) + '</strong></span>' + trailingAction + '</div></article>';
         }).join('') || '<div class="lesson-empty-state">Nenhuma comanda fechada hoje para esta forma de pagamento.</div>';
@@ -43559,6 +43584,8 @@ const colors = tournamentArtPalette({
       return (opsData.barOrders || []).filter(function (order) {
         const status = String(order.status || '').toUpperCase();
         if (String(order.source || '').toUpperCase() !== 'BALCAO' || !['FECHADA', 'CANCELADA'].includes(status)) return false;
+        if (BarFichas.isSale(order) !== Boolean(opsState.barCounterFichas)) return false;
+        if (opsState.barCounterFichas && opsState.barCounterHistoryDate && barOperationalDateKey(order.closedAt || order.openedAt) !== opsState.barCounterHistoryDate) return false;
         if (statusFilter !== 'TODOS' && status !== statusFilter) return false;
         if (!barDayClosingMethodMatches(order.paymentMethod, opsState.barCounterHistoryPayment)) return false;
         if (!query) return true;
@@ -43586,12 +43613,12 @@ const colors = tournamentArtPalette({
       const orders = barCounterHistoryOrders();
       const completed = orders.filter(function (order) { return String(order.status || '').toUpperCase() === 'FECHADA'; });
       const total = completed.reduce(function (sum, order) { return sum + Number(order.total || barOrderTotal(order) || 0); }, 0);
-      summary.textContent = orders.length.toLocaleString('pt-BR') + (orders.length === 1 ? ' venda encontrada' : ' vendas encontradas') + ' · ' + completed.length.toLocaleString('pt-BR') + ' concluída(s) · ' + money(total);
+      summary.textContent = orders.length.toLocaleString('pt-BR') + (orders.length === 1 ? ' venda encontrada' : ' vendas encontradas') + ' · ' + completed.length.toLocaleString('pt-BR') + (completed.length === 1 ? ' concluída' : ' concluídas') + ' · ' + money(total);
       list.innerHTML = orders.map(function (order) {
         const cancelled = String(order.status || '').toUpperCase() === 'CANCELADA';
         const itemSummary = barCounterOrderItemSummary(order) || 'Itens não encontrados';
         const when = barDateTimeLabel(order.counterCancelledAt || order.closedAt || order.openedAt);
-        const notes = String(order.notes || '').trim();
+        const notes = BarFichas.note(order);
         const edited = order.counterLastEditedAt ? '<small>Editada em ' + escapeHtml(barDateTimeLabel(order.counterLastEditedAt)) + '</small>' : '';
         const reason = cancelled && order.counterCancelReason
           ? '<span class="bar-counter-history-cancel-reason">Motivo: ' + escapeHtml(order.counterCancelReason) + '</span>'
@@ -43600,7 +43627,8 @@ const colors = tournamentArtPalette({
         const editButton = productionStarted
           ? '<button type="button" disabled title="A comida já entrou em preparo; a venda pode ser cancelada, mas essa comida não volta ao estoque.">Edição bloqueada</button>'
           : '<button type="button" data-bar-counter-sale-edit="' + escapeHtml(order.id) + '">Editar venda</button>';
-        const actions = cancelled ? '' : '<div class="bar-counter-history-actions">' + editButton + '<button type="button" data-bar-counter-sale-cancel="' + escapeHtml(order.id) + '">Excluir venda</button></div>';
+        const printButton = BarFichas.paid(order) ? '<button type="button" data-bar-fichas-copy="' + escapeHtml(order.id) + '">Imprimir 2ª via</button>' : '';
+        const actions = cancelled ? '' : '<div class="bar-counter-history-actions">' + printButton + editButton + '<button type="button" data-bar-counter-sale-cancel="' + escapeHtml(order.id) + '">Excluir venda</button></div>';
         return '<article class="bar-counter-history-row' + (cancelled ? ' is-cancelled' : '') + '">' +
           '<div class="bar-counter-history-copy"><div class="bar-counter-history-heading"><strong>Venda #' + escapeHtml(order.commandNumber || String(order.id).slice(-4)) + '</strong><time>' + escapeHtml(when || 'Horário não informado') + '</time>' + barStatusPill(order.status) + '</div>' +
           '<span class="bar-counter-history-items">' + escapeHtml(itemSummary) + '</span>' +
@@ -43610,7 +43638,32 @@ const colors = tournamentArtPalette({
       }).join('') || '<div class="bar-counter-cart-empty">Nenhuma venda encontrada com esses filtros.</div>';
     }
 
-    async function openBarCounterHistoryModal() {
+    function setBarCounterMode(fichas) {
+      const changed = opsState.barCounterFichas !== fichas;
+      opsState.barCounterFichas = fichas;
+      if (changed) {
+        opsState.barCounterHistorySearch = '';
+        opsState.barCounterHistoryPayment = 'TODOS';
+        opsState.barCounterHistoryStatus = 'TODOS';
+        $('barCounterHistorySearch').value = '';
+        $('barCounterHistoryPayment').value = 'TODOS';
+        $('barCounterHistoryStatus').value = 'TODOS';
+      }
+      opsState.barCounterHistoryDate = fichas ? barOperationalDateString() : '';
+      $('barCounterHistoryDate').value = opsState.barCounterHistoryDate;
+      $('barCounterHistoryDate').parentElement.hidden = !fichas;
+      $('barCounterSaleModal').classList.toggle('is-fichas', fichas);
+      $('barCounterKicker').textContent = fichas ? 'FICHAS DE EVENTO' : 'BALCÃO RÁPIDO';
+      $('barCounterSaleTab').querySelector('span').textContent = fichas ? 'Vender fichas' : 'Nova venda';
+      $('barCounterCartTitle').textContent = fichas ? 'Fichas do pedido' : 'Itens do balcão';
+      $('barCounterNotes').maxLength = fichas ? BarFichas.maxNote : 500;
+    }
+
+    async function openBarCounterHistoryModal(fichas) {
+      if (typeof fichas === 'boolean') {
+        setBarCounterMode(fichas);
+      }
+      resetBarCounterSaleFields();
       $('barCounterSaleModal').classList.add('show');
       $('barCounterSaleModal').setAttribute('aria-hidden', 'false');
       setBarCounterModalTab('history');
@@ -43640,11 +43693,18 @@ const colors = tournamentArtPalette({
       $('barCounterSaleTab').setAttribute('aria-selected', showHistory ? 'false' : 'true');
       $('barCounterHistoryTab').classList.toggle('is-active', showHistory);
       $('barCounterHistoryTab').setAttribute('aria-selected', showHistory ? 'true' : 'false');
+      renderBarCounterHeading();
+    }
+
+    function renderBarCounterHeading() {
       const editing = Boolean(opsState.barCounterEditingOrderId);
-      $('barCounterSaleTitle').textContent = showHistory ? 'Histórico de vendas' : (editing ? 'Editar venda' : 'Nova venda');
-      $('barCounterModalDescription').textContent = showHistory
-        ? 'Consulte, corrija ou cancele uma venda sem apagar o registro.'
-        : (editing ? 'Revise os itens e salve as alterações.' : 'Escolha os itens e informe como recebeu.');
+      const fichas = opsState.barCounterFichas;
+      const history = opsState.barCounterView === 'history';
+      $('barCounterSaleTitle').textContent = history ? (fichas ? 'Histórico de fichas' : 'Histórico de vendas')
+        : (editing ? 'Editar venda' : (fichas ? 'Vender fichas' : 'Nova venda'));
+      $('barCounterModalDescription').textContent = history
+        ? (fichas ? 'O dia do bar começa às 6h. A segunda via não gera outra venda.' : 'Consulte, corrija ou cancele uma venda sem apagar o registro.')
+        : (editing ? 'Revise os itens e salve as alterações.' : (fichas ? 'Confirme o recebimento para imprimir uma ficha por unidade.' : 'Escolha os itens e informe como recebeu.'));
     }
 
     function openBarCounterCancelModal(orderId) {
@@ -43726,11 +43786,12 @@ const colors = tournamentArtPalette({
       $('barCounterCartTotal').textContent = money(barCounterCartTotal());
       $('barCounterCompleteBtn').disabled = !cart.length || opsState.barCounterSaving;
       const editing = Boolean(opsState.barCounterEditingOrderId);
-      if (opsState.barCounterView !== 'history') {
-        $('barCounterSaleTitle').textContent = editing ? 'Editar venda' : 'Nova venda';
-        $('barCounterModalDescription').textContent = editing ? 'Revise os itens e salve as alterações.' : 'Escolha os itens e informe como recebeu.';
-      }
-      $('barCounterCompleteBtn').querySelector('span').textContent = opsState.barCounterSaving ? (editing ? 'Salvando...' : 'Registrando...') : (editing ? 'Salvar alterações' : 'Finalizar venda');
+      renderBarCounterHeading();
+      const units = cart.reduce((sum, item) => sum + item.quantity, 0);
+      const finish = opsState.barCounterFichas ? 'Confirmar recebimento' + (units ? ' · ' + units + (units === 1 ? '\u00a0ficha' : '\u00a0fichas') : '') : 'Finalizar venda';
+      $('barCounterCompleteBtn').querySelector('span').textContent = opsState.barCounterSaving ? (editing ? 'Salvando...' : 'Registrando...') : (editing ? 'Salvar alterações' : finish);
+      $('barCounterHistoryTab').disabled = opsState.barCounterSaving;
+      $('barCounterSaleTab').disabled = opsState.barCounterSaving;
       $('barCounterClearBtn').disabled = !cart.length || opsState.barCounterSaving;
       $('barCounterSearch').disabled = opsState.barCounterSaving;
       $('barCounterNotes').disabled = opsState.barCounterSaving;
@@ -43768,15 +43829,20 @@ const colors = tournamentArtPalette({
       renderBarCounterSaleModal();
     }
 
-    function openBarCounterSaleModal() {
+    function resetBarCounterSaleFields() {
       opsState.barCounterEditingOrderId = '';
       opsState.barCounterCart = [];
       opsState.barCounterSearch = '';
       opsState.barCounterCategory = '__all__';
       opsState.barCounterPaymentMethod = 'PIX';
-      opsState.barCounterSaving = false;
       $('barCounterSearch').value = '';
       $('barCounterNotes').value = '';
+    }
+
+    function openBarCounterSaleModal(fichas = false) {
+      if (opsState.barCounterSaving) return;
+      setBarCounterMode(fichas);
+      resetBarCounterSaleFields();
       renderBarCounterSaleModal();
       setBarCounterModalTab('sale');
       $('barCounterSaleModal').classList.add('show');
@@ -43809,7 +43875,7 @@ const colors = tournamentArtPalette({
       opsState.barCounterSaving = false;
       resetBarCounterRequest();
       $('barCounterSearch').value = '';
-      $('barCounterNotes').value = order.notes || '';
+      $('barCounterNotes').value = BarFichas.note(order);
       renderBarCounterSaleModal();
       setBarCounterModalTab('sale');
       $('barCounterSaleModal').classList.add('show');
@@ -43827,13 +43893,50 @@ const colors = tournamentArtPalette({
       resetBarCounterRequest();
     }
 
+    async function verifiedBarFichasReceipt(orderId) {
+      requireAdminSession();
+      if (isAdminDemoMode()) return BarFichas.receipt(barOrderById(orderId), barItemsForOrder(orderId));
+      if (!isUuid(orderId)) throw new Error('Número de venda inválido.');
+      const [orders, items] = await Promise.all([
+        supabaseRest('bar_orders?select=id,command_number,source,status,payment_status,payment_method,notes,total,closed_at,counter_last_edited_at,counter_cancelled_at&id=eq.' + orderId),
+        supabaseRest('bar_order_items?select=id,order_id,product_name,unit_price,quantity,status,billing_only&order_id=eq.' + orderId + '&status=neq.CANCELADO')
+      ]);
+      return BarFichas.receipt(orders?.[0] && mapBarOrderRow(orders[0]), (items || []).map(mapBarOrderItemRow));
+    }
+
+    function openBarFichasReceipt(order, copy, fetchedReceipt) {
+      try {
+        requireAdminSession();
+        const epoch = adminSessionEpoch;
+        const data = fetchedReceipt || BarFichas.receipt(order, barItemsForOrder(order.id));
+        BarFichas.show(data, {
+          copy, demo: isAdminDemoMode(), amount: money(data.total / 100), payment: barFinancePaymentLabel(data.method),
+          next: () => openBarCounterSaleModal(true),
+          verify: async function () {
+            const fresh = await verifiedBarFichasReceipt(data.id);
+            if (epoch !== adminSessionEpoch) throw new Error('Sessão alterada. Entre novamente.');
+            return fresh;
+          }
+        });
+      } catch (error) {
+        toast(copy ? error.message : 'Venda registrada. Abra o histórico de fichas para imprimir, sem refazer a venda.');
+      }
+    }
+
     async function completeBarCounterSaleAction() {
       const editingOrder = barOrderById(opsState.barCounterEditingOrderId);
       const actionKey = 'counter-sale:' + String(editingOrder && editingOrder.id || 'new');
       if (opsState.barCounterSaving || !beginBarAction(actionKey)) return;
       let completed = false;
+      let savedOrder;
+      let fetchedReceipt;
+      const fichas = opsState.barCounterFichas;
+      const epoch = adminSessionEpoch;
       try {
         requireAdminSession();
+        if (opsState.barCounterEditingOrderId && (!editingOrder || editingOrder.status !== 'FECHADA' || BarFichas.isSale(editingOrder) !== fichas)) {
+          throw new Error('Venda indisponível. Confira o histórico antes de editar.');
+        }
         const cart = (opsState.barCounterCart || []).map(function (item) {
           return {
             product: barProductById(item.productId),
@@ -43849,11 +43952,11 @@ const colors = tournamentArtPalette({
           if (item.quantity > Number(item.product.stock || 0) + barCounterOriginalQuantity(item.product.id)) throw new Error('Estoque insuficiente para ' + item.product.name + '.');
         });
         const requestId = ensureBarCounterRequest();
-        const notes = String($('barCounterNotes').value || '').trim();
+        const notes = BarFichas.encodeNote($('barCounterNotes').value, fichas);
         opsState.barCounterSaving = true;
         renderBarCounterSaleModal();
         if (barCanPersist() && cart.every(function (item) { return isUuid(item.product.id); })) {
-          await supabaseRest(editingOrder ? 'rpc/bar_update_counter_sale' : 'rpc/bar_complete_counter_sale', {
+          const result = await supabaseRest(editingOrder ? 'rpc/bar_update_counter_sale' : 'rpc/bar_complete_counter_sale', {
             method: 'POST',
             body: editingOrder ? {
               p_order_id: editingOrder.id,
@@ -43871,9 +43974,15 @@ const colors = tournamentArtPalette({
             prefer: 'return=representation'
           });
           completed = true;
+          const row = Array.isArray(result) ? result[0] : result;
+          if (row?.id) savedOrder = mapBarOrderRow(row);
+          if (epoch !== adminSessionEpoch) return;
           await loadBarData(true);
-          await loadBarCounterHistoryData(true);
+          if (!fichas || editingOrder) await loadBarCounterHistoryData(true);
+          if (epoch !== adminSessionEpoch) return;
+          if (!savedOrder && !editingOrder) savedOrder = opsData.barOrders.find(order => order.counterRequestId === requestId);
         } else {
+          if (fichas && !isAdminDemoMode()) throw new Error('Não foi possível conectar ao caixa. Atualize os produtos antes de vender fichas.');
           const now = new Date().toISOString();
           const order = editingOrder || {
             id: localId('bar_counter_order'), commandNumber: (opsData.barOrders || []).reduce(function (max, row) { return Math.max(max, Number(row.commandNumber || 100)); }, 100) + 1,
@@ -43912,22 +44021,39 @@ const colors = tournamentArtPalette({
             counterparty: 'Balcão', category: 'Vendas', amount: order.total, dueDate: localDateString(), status: 'RECEBIDO',
             paymentMethod: order.paymentMethod, paidAt: now, notes: notes, created: now
           });
+          savedOrder = order;
           completed = true;
         }
         const wasEditing = Boolean(editingOrder);
+        // Uma atualização automática em andamento pode ter adiado a recarga do caixa.
+        if (fichas && !wasEditing && savedOrder && !barItemsForOrder(savedOrder.id).length) {
+          fetchedReceipt = await verifiedBarFichasReceipt(savedOrder.id);
+          if (epoch !== adminSessionEpoch) return;
+        }
         opsState.barCounterCart = [];
         resetBarCounterRequest();
         closeBarCounterSaleModal(true);
         renderBarModule();
+        if (fichas && !wasEditing) {
+          openBarFichasReceipt(savedOrder, false, fetchedReceipt);
+          return;
+        }
         renderBarCounterHistoryModal();
         if (wasEditing) {
           await openBarCounterHistoryModal();
         }
         toast(wasEditing ? 'Venda atualizada com estoque e caixa corrigidos.' : 'Venda de balcão registrada e encerrada.');
       } catch (error) {
-        reportActionError(error);
+        if (completed) {
+          closeBarCounterSaleModal(true);
+          toast('Venda registrada. Confira o histórico antes de continuar. Não repita a venda.');
+        } else {
+          reportActionError(error);
+        }
       } finally {
         opsState.barCounterSaving = false;
+        $('barCounterHistoryTab').disabled = false;
+        $('barCounterSaleTab').disabled = false;
         finishBarAction(actionKey);
         if (!completed && $('barCounterSaleModal').classList.contains('show')) renderBarCounterSaleModal();
       }
@@ -43958,6 +44084,9 @@ const colors = tournamentArtPalette({
         }
         opsState.barCounterSaving = true;
         $('barCounterCancelConfirm').disabled = true;
+        if (BarFichas.isSale(order) && !isAdminDemoMode() && !barCanPersist(order.id)) {
+          throw new Error('Conecte-se ao caixa para cancelar esta venda.');
+        }
         if (barCanPersist(order.id)) {
           await supabaseRest('rpc/bar_cancel_counter_sale', {
             method: 'POST',
@@ -49325,6 +49454,7 @@ const colors = tournamentArtPalette({
       if (window.IlhaMonthlyNotifications) window.IlhaMonthlyNotifications.reset();
       operationalDashboard.reset();
       if (window.IlhaMonthlyReceipts) window.IlhaMonthlyReceipts.reset();
+      if ($('barFichasDialog')?.open) $('barFichasDialog').close();
       clearTimeout(adminSessionRefreshTimer);
       clearTimeout(adminSessionRestoreTimer);
       adminSessionRefreshTimer = null;
@@ -53534,6 +53664,7 @@ const colors = tournamentArtPalette({
           const view = this.dataset.barCounterModalTab === 'history' ? 'history' : 'sale';
           setBarCounterModalTab(view);
           if (view === 'history') {
+            renderBarCounterHistoryModal();
             loadBarCounterHistoryData(true).then(renderBarCounterHistoryModal).catch(reportActionError);
           } else {
             renderBarCounterSaleModal();
@@ -53545,6 +53676,10 @@ const colors = tournamentArtPalette({
         opsState.barCounterHistorySearch = this.value;
         renderBarCounterHistoryModal();
       });
+      $('barCounterHistoryDate').addEventListener('change', function () {
+        opsState.barCounterHistoryDate = this.value;
+        renderBarCounterHistoryModal();
+      });
       $('barCounterHistoryStatus').addEventListener('change', function () {
         opsState.barCounterHistoryStatus = this.value || 'TODOS';
         renderBarCounterHistoryModal();
@@ -53554,6 +53689,11 @@ const colors = tournamentArtPalette({
         renderBarCounterHistoryModal();
       });
       $('barCounterHistoryPanel').addEventListener('click', function (event) {
+        const copyButton = event.target.closest('[data-bar-fichas-copy]');
+        if (copyButton) {
+          openBarFichasReceipt(barOrderById(copyButton.dataset.barFichasCopy), true);
+          return;
+        }
         const editButton = event.target.closest('[data-bar-counter-sale-edit]');
         if (editButton) {
           openBarCounterSaleForEdit(editButton.dataset.barCounterSaleEdit);
@@ -53654,6 +53794,7 @@ const colors = tournamentArtPalette({
       });
       document.addEventListener('keydown', function (event) {
         if (event.key === 'Escape' && $('barCounterCancelModal').classList.contains('show')) return closeBarCounterCancelModal(false);
+        if (event.key === 'Escape' && $('barFichasDialog').open) return;
         if (event.key === 'Escape' && $('barCounterSaleModal').classList.contains('show')) return closeBarCounterSaleModal(false);
         if (event.key === 'Escape' && $('barCustomerDetailModal').classList.contains('show')) {
           closeBarCustomerDetail();
@@ -53851,12 +53992,12 @@ const colors = tournamentArtPalette({
       $('barModule').addEventListener('click', function (event) {
         const counterHistoryBtn = event.target.closest('[data-bar-counter-history-open]');
         if (counterHistoryBtn) {
-          openBarCounterHistoryModal();
+          openBarCounterHistoryModal(counterHistoryBtn.dataset.barCounterHistoryOpen === 'fichas');
           return;
         }
         const counterSaleBtn = event.target.closest('[data-bar-counter-open]');
         if (counterSaleBtn) {
-          openBarCounterSaleModal();
+          openBarCounterSaleModal(counterSaleBtn.dataset.barCounterOpen === 'fichas');
           return;
         }
         const approveOrderBtn = event.target.closest('[data-bar-approve-order]');

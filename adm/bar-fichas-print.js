@@ -1,0 +1,254 @@
+/* Fichas do Ilha Bar. Um único desenho para a Knup via USB e o diálogo do sistema. */
+(() => {
+  'use strict';
+
+  // 8 pontos/mm, bobina de 58 mm centralizada na cabeça de 104 mm da KP-IM600.
+  const width = 464, height = 472;
+  const printer = { vendorId: 1046, productId: 20497 };
+  let selected, watchingDisconnect = false;
+
+  function supportsUSB() {
+    const policy = document.permissionsPolicy || document.featurePolicy;
+    return Boolean(window.isSecureContext && policy?.allowsFeature?.('usb') !== false && navigator.usb?.requestDevice);
+  }
+
+  function unitCount(batch) {
+    if (!batch?.number || !batch.date || !batch.time || !Array.isArray(batch.items) || !batch.items.length) {
+      throw new Error('Faltam dados da venda para imprimir as fichas.');
+    }
+    let total = 0;
+    for (const item of batch.items) {
+      if (!item?.name?.trim() || !Number.isSafeInteger(item.quantity) || item.quantity < 1 || !Number.isSafeInteger(total + item.quantity)) {
+        throw new Error('Confira os produtos e as quantidades inteiras da venda.');
+      }
+      total += item.quantity;
+    }
+    return total;
+  }
+
+  async function renderer(batch, total) {
+    const logo = new Image();
+    logo.src = '/assets/branding/ilha-bar-logo-dark.png';
+    try { await logo.decode(); }
+    catch { throw new Error('Não foi possível carregar a logo do Ilha Bar. Confira a conexão.'); }
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    if (!ctx) throw new Error('O navegador não conseguiu gerar as fichas.');
+    ctx.imageSmoothingQuality = 'high';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+
+    function text(value, y, size, x = 232, limit = 358) {
+      ctx.font = '900 ' + size + 'px "Arial Black", Arial, sans-serif';
+      ctx.fillText(value, x, y, limit);
+    }
+
+    function product(name) {
+      // Ajustar nomes maiores em até três linhas mantendo a descrição das variações.
+      const words = name.trim().toLocaleUpperCase('pt-BR').split(/\s+/);
+      let lines, size;
+      for (size of [59, 49, 41, 34, 29, 24]) {
+        ctx.font = '900 ' + size + 'px "Arial Black", Arial, sans-serif';
+        lines = [''];
+        for (const word of words) {
+          const i = lines.length - 1;
+          const next = lines[i] ? lines[i] + ' ' + word : word;
+          if (lines[i] && ctx.measureText(next).width > 358) lines.push(word);
+          else lines[i] = next;
+        }
+        if (lines.length * (size + 3) <= 86 && lines.every(line => ctx.measureText(line).width <= 358)) break;
+      }
+      if (lines.length > 3) lines = [lines[0], lines[1], lines.slice(2).join(' ')];
+      lines.forEach((line, i) => text(line, 175 + (i - (lines.length - 1) / 2) * (size + 3), size));
+    }
+
+    return function draw(name, index) {
+      // Apenas a máscara da marca vai para o papel. O verde também sai em preto.
+      ctx.clearRect(0, 0, width, height);
+      ctx.drawImage(logo, 56, 39, 210, 72);
+      ctx.globalCompositeOperation = 'source-in';
+      ctx.fillStyle = 'black';
+      ctx.fillRect(0, 0, width, height);
+      ctx.globalCompositeOperation = 'destination-over';
+      ctx.fillStyle = 'white';
+      ctx.fillRect(0, 0, width, height);
+      ctx.globalCompositeOperation = 'source-over';
+      ctx.fillStyle = 'black';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.roundRect(36, 24, 392, 324, 15);
+      ctx.stroke();
+      ctx.fillRect(281, 42, 2, 67);
+      text(batch.time, 62, 33, 354, 128);
+      text(batch.date, 98, 20, 354, 128);
+      ctx.fillRect(36, 124, 392, 3);
+      product(name);
+      if (batch.demo) {
+        ctx.fillRect(46, 217, 372, 38);
+        ctx.fillStyle = 'white';
+        text('TESTE • SEM VALOR DE TROCA', 237, 22);
+        ctx.fillStyle = 'black';
+      } else text('1 UNIDADE', 236, 22);
+      for (let x = 46; x < 416; x += 16) ctx.fillRect(x, 263, 8, 2);
+      ctx.beginPath();
+      ctx.roundRect(54, 278, 104, 55, 7);
+      ctx.fill();
+      ctx.fillStyle = 'white';
+      text(String(index).padStart(2, '0') + '/' + String(total).padStart(2, '0'), 307, 26, 106, 95);
+      ctx.fillStyle = 'black';
+      text('PEDIDO #' + batch.number, batch.copy ? 291 : 307, 25, 284, 238);
+      if (batch.copy) {
+        ctx.fillRect(166, 306, 236, 29);
+        ctx.fillStyle = 'white';
+        text('2ª VIA', 322, 23, 284, 228);
+        ctx.fillStyle = 'black';
+      }
+      // Espaço livre e marca de destaque manual. A impressora do caixa não corta.
+      ctx.lineWidth = 2;
+      for (const y of [403, 417]) {
+        ctx.beginPath();
+        ctx.arc(38, y, 5, 0, 2 * Math.PI);
+        ctx.stroke();
+      }
+      ctx.beginPath();
+      ctx.moveTo(42, 405); ctx.lineTo(65, 419);
+      ctx.moveTo(42, 415); ctx.lineTo(65, 401);
+      ctx.stroke();
+      for (let x = 76; x < 426; x += 20) ctx.fillRect(x, 409, 10, 2);
+      return canvas;
+    };
+  }
+
+  function* tickets(batch, draw) {
+    let index = 0;
+    for (const item of batch.items) {
+      for (let i = 0; i < item.quantity; i++) yield draw(item.name, ++index);
+    }
+  }
+
+  async function send(device, endpoint, batch, draw, total) {
+    const encode = new TextEncoder();
+    const header = encode.encode('SIZE 104 mm,59 mm\r\nGAP 0 mm,0 mm\r\nDIRECTION 1\r\nREFERENCE 0,0\r\nCLS\r\nBITMAP 184,0,58,472,0,');
+    const footer = encode.encode('\r\nPRINT 1,1\r\n');
+    const bytes = header.length + (width / 8) * height + footer.length;
+    // Limitar a memória a ~3,4 MiB e enviar lotes pequenos em uma transferência.
+    const buffer = new Uint8Array(bytes * Math.min(128, total));
+    let offset = 0, count = 0, started = false;
+    try {
+      for (const canvas of tickets(batch, draw)) {
+        const pixels = canvas.getContext('2d').getImageData(0, 0, width, height).data;
+        buffer.set(header, offset);
+        offset += header.length;
+        // TSPL recebe oito pixels por byte, bit mais significativo primeiro. 1 = branco.
+        for (let i = 0; i < pixels.length;) {
+          let byte = 0;
+          for (let bit = 7; bit >= 0; bit--, i += 4) {
+            if (pixels[i] > 154) byte |= 1 << bit;
+          }
+          buffer[offset++] = byte;
+        }
+        buffer.set(footer, offset);
+        offset += footer.length;
+        if (++count === total || offset === buffer.length) {
+          started = true;
+          const result = await device.transferOut(endpoint, buffer.subarray(0, offset));
+          if (result.status !== 'ok' || result.bytesWritten !== offset) throw new Error('Envio incompleto.');
+          offset = 0;
+        }
+      }
+    } catch (error) {
+      if (!started) throw error;
+      const failure = new Error('Envio interrompido. Confira quais fichas saíram antes de reimprimir.');
+      failure.mayHavePrinted = true;
+      throw failure;
+    }
+  }
+
+  async function printUSB(batch, verifySale) {
+    const total = unitCount(batch);
+    if (!supportsUSB()) throw new Error('Use o Chrome no computador ou a opção de impressão do sistema.');
+    if (!selected) {
+      // O seletor precisa abrir no clique do operador, antes de carregar a imagem.
+      try { selected = await navigator.usb.requestDevice({ filters: [printer] }); }
+      catch (error) {
+        if (error.name === 'NotFoundError') throw new DOMException('Seleção de impressora cancelada.', 'AbortError');
+        throw new Error('Não foi possível acessar a Knup. Confira a permissão USB do navegador.');
+      }
+    }
+    if (!watchingDisconnect) {
+      navigator.usb.addEventListener?.('disconnect', event => {
+        if (selected === event.device) selected = null;
+      });
+      watchingDisconnect = true;
+    }
+    const device = selected;
+    let claimed, checkingSale = false;
+    try {
+      if (device.vendorId !== printer.vendorId || device.productId !== printer.productId) {
+        throw new Error('Selecione a impressora Knup LABEL-9X20.');
+      }
+      const draw = await renderer(batch, total);
+      await device.open();
+      if (!device.configuration) await device.selectConfiguration(1);
+      const iface = device.configuration.interfaces.find(entry => entry.alternate.interfaceClass === 7);
+      const endpoint = iface?.alternate.endpoints.find(e => e.direction === 'out' && e.type === 'bulk');
+      if (!endpoint) throw new Error('A impressora não tem a saída USB esperada para a Knup.');
+      await device.claimInterface(iface.interfaceNumber);
+      claimed = iface.interfaceNumber;
+      if (verifySale) {
+        checkingSale = true;
+        await verifySale();
+        checkingSale = false;
+      }
+      await send(device, endpoint.endpointNumber, batch, draw, total);
+    } catch (error) {
+      selected = null;
+      if (checkingSale || error.mayHavePrinted || error.name === 'Error') throw error;
+      throw new Error('Knup indisponível. Confira o cabo USB e se outra aplicação está usando a impressora.');
+    } finally {
+      try {
+        if (claimed !== undefined) await device.releaseInterface(claimed);
+      } catch { selected = null; }
+      try { if (device.opened) await device.close(); }
+      catch { selected = null; }
+    }
+  }
+
+  async function printBrowser(batch, verifySale) {
+    const draw = await renderer(batch, unitCount(batch));
+    const frame = document.createElement('iframe');
+    frame.title = 'Fichas do Ilha Bar';
+    frame.style.cssText = 'position:fixed;left:-10000px;top:0;width:58mm;height:59mm;border:0';
+    document.body.appendChild(frame);
+    let checkingSale = false;
+    try {
+      const doc = frame.contentDocument;
+      const style = doc.createElement('style');
+      style.textContent = '@page{size:58mm 59mm;margin:0}body{margin:0}img{display:block;width:58mm;height:59mm;break-inside:avoid}img+img{break-before:page}';
+      doc.head.appendChild(style);
+      for (const canvas of tickets(batch, draw)) {
+        const img = doc.createElement('img');
+        img.src = canvas.toDataURL('image/png');
+        doc.body.appendChild(img);
+        await img.decode();
+      }
+      if (verifySale) {
+        checkingSale = true;
+        await verifySale();
+        checkingSale = false;
+      }
+      const cleanup = () => frame.remove();
+      frame.contentWindow.addEventListener('afterprint', cleanup, { once: true });
+      frame.contentWindow.print();
+      setTimeout(cleanup, 120000);
+    } catch (error) {
+      frame.remove();
+      if (checkingSale) throw error;
+      throw new Error('Não foi possível abrir a impressão do sistema.');
+    }
+  }
+
+  window.BarFichasPrint = { supportsUSB, printUSB, printBrowser };
+})();

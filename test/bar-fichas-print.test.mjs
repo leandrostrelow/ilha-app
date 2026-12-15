@@ -1,0 +1,174 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import vm from 'node:vm';
+import { readFile } from 'node:fs/promises';
+
+const script = new vm.Script(await readFile(new URL('../adm/bar-fichas-print.js', import.meta.url), 'utf8'));
+const batch = {
+  number: '1234', date: '19/12/2026', time: '18:31', copy: false,
+  items: [{ name: 'Heineken', quantity: 3 }, { name: 'Água mineral', quantity: 2 }],
+};
+
+function setup() {
+  const calls = [], texts = [], writes = [], pages = [];
+  const pixels = new Uint8Array(464 * 472 * 4).fill(255);
+  pixels[0] = 0;
+  const ctx = {
+    clearRect() {}, drawImage(img) { assert.equal(img.src, '/assets/branding/ilha-bar-logo-dark.png'); },
+    fillRect() {}, beginPath() {}, roundRect() {}, stroke() {}, fill() {}, moveTo() {}, lineTo() {}, arc() {},
+    fillText(value) { texts.push(value); },
+    measureText(value) { return { width: value.length * parseFloat(this.font.split(' ')[1]) * 0.6 }; },
+    getImageData() { return { data: pixels }; },
+  };
+  const device = {
+    vendorId: 1046, productId: 20497, opened: false,
+    open() { calls.push('open'); this.opened = true; },
+    selectConfiguration(value) {
+      assert.equal(value, 1);
+      this.configuration = { interfaces: [
+        { interfaceNumber: 1, alternate: { interfaceClass: 3, endpoints: [] } },
+        { interfaceNumber: 0, alternate: { interfaceClass: 7, endpoints: [
+          { direction: 'in', type: 'bulk', endpointNumber: 1 },
+          { direction: 'out', type: 'bulk', endpointNumber: 2 },
+        ] } },
+      ] };
+    },
+    claimInterface(id) { assert.equal(id, 0); calls.push('claim'); },
+    transferOut(ep, data) {
+      assert.equal(ep, 2);
+      calls.push('send');
+      writes.push(Buffer.from(data));
+      return { status: 'ok', bytesWritten: data.byteLength };
+    },
+    releaseInterface(id) { assert.equal(id, 0); calls.push('release'); },
+    close() { calls.push('close'); this.opened = false; },
+  };
+  const usb = {
+    requestDevice({ filters }) {
+      calls.push('select');
+      assert.deepEqual(JSON.parse(JSON.stringify(filters)), [{ vendorId: 1046, productId: 20497 }]);
+      return device;
+    },
+    addEventListener(event, listener) { this[event] = listener; },
+  };
+  const frame = {
+    style: {}, remove() { calls.push('remove'); },
+    contentDocument: {
+      createElement() { return { decode: async () => {} }; },
+      head: { appendChild(style) { assert.match(style.textContent, /size:58mm 59mm/); } },
+      body: { appendChild(img) { pages.push(img.src); } },
+    },
+    contentWindow: {
+      addEventListener(name, cb) { this[name] = cb; },
+      print() { calls.push('dialog'); this.afterprint(); },
+    },
+  };
+  const document = {
+    createElement(tag) {
+      if (tag === 'iframe') return frame;
+      assert.equal(tag, 'canvas');
+      return { getContext: () => ctx, toDataURL: () => 'data:image/png;base64,AA==' };
+    },
+    body: { appendChild() {} },
+  };
+  const window = { isSecureContext: true };
+  script.runInNewContext({ document, window, navigator: { usb }, TextEncoder, DOMException, Image: class { decode() {} }, setTimeout() {} });
+  return { api: window.BarFichasPrint, device, usb, document, calls, texts, writes, pages };
+}
+
+test('USB da Knup envia cinco fichas em lote único com código, horário e corte manual', async () => {
+  const { api, calls, texts, writes } = setup();
+  const printing = api.printUSB(batch, async () => calls.push('verify'));
+  assert.deepEqual(calls, ['select'], 'o seletor abre no clique, antes de aguardar a validação');
+  await printing;
+  assert.deepEqual(calls, ['select', 'open', 'claim', 'verify', 'send', 'release', 'close']);
+  assert.equal(writes.length, 1);
+  const raw = writes[0].toString('latin1');
+  assert.equal((raw.match(/PRINT 1,1\r\n/g) || []).length, 5);
+  assert.equal((raw.match(/BITMAP 184,0,58,472,0,\x7f\xff/g) || []).length, 5);
+  assert.match(raw, /^SIZE 104 mm,59 mm\r\nGAP 0 mm,0 mm/);
+  assert.doesNotMatch(raw, /CUT|HEINEKEN|1234/);
+  assert.equal(texts.filter(t => t === 'HEINEKEN').length, 3);
+  assert.equal(texts.filter(t => t === 'ÁGUA MINERAL').length, 2);
+  for (const label of ['18:31', '19/12/2026', 'PEDIDO #1234', '1 UNIDADE']) assert.equal(texts.filter(t => t === label).length, 5);
+  assert.deepEqual(texts.filter(t => t.endsWith('/05')), ['01/05', '02/05', '03/05', '04/05', '05/05']);
+  assert.ok(!texts.includes('2ª VIA'));
+});
+
+test('somente dispositivo e classe corretos recebem fichas, respeitando política USB', async () => {
+  const { api, device, document, calls } = setup();
+  document.featurePolicy = { allowsFeature: feature => feature !== 'usb' };
+  assert.equal(api.supportsUSB(), false);
+  await assert.rejects(api.printUSB(batch), /Chrome/);
+  assert.deepEqual(calls, []);
+  delete document.featurePolicy;
+  device.productId = 1;
+  await assert.rejects(api.printUSB(batch), /LABEL-9X20/);
+  device.productId = 20497;
+  device.configuration = { interfaces: [{ alternate: { interfaceClass: 8 } }] };
+  await assert.rejects(api.printUSB(batch), /saída USB/);
+  assert.deepEqual(calls, ['select', 'select', 'open', 'close']);
+});
+
+test('nenhum método imprime se a venda mudou antes da confirmação', async () => {
+  for (const method of ['printUSB', 'printBrowser']) {
+    const { api, calls } = setup();
+    const stale = new Error('Venda cancelada');
+    await assert.rejects(api[method](batch, async () => { throw stale; }), error => error === stale && !error.mayHavePrinted);
+    assert.ok(!calls.includes('send') && !calls.includes('dialog'));
+    assert.equal(calls.at(-1), method === 'printUSB' ? 'close' : 'remove');
+  }
+});
+
+test('falha parcial USB avisa sobre possíveis cópias, não tenta novamente nem abre impressão alternativa', async () => {
+  const { api, device, calls } = setup();
+  device.transferOut = () => { calls.push('send'); return { status: 'ok', bytesWritten: 54 }; };
+  await assert.rejects(api.printUSB(batch), error => error.mayHavePrinted === true);
+  assert.deepEqual(calls, ['select', 'open', 'claim', 'send', 'release', 'close']);
+});
+
+test('cancelar o seletor e receber quantidades inválidas não envia dados', async () => {
+  const { api, usb, calls } = setup();
+  for (const quantity of [0, -2, 1.5, NaN]) {
+    await assert.rejects(api.printUSB({ ...batch, items: [{ name: 'A', quantity }] }), /inteiras/);
+  }
+  usb.requestDevice = () => { throw new DOMException('cancel', 'NotFoundError'); };
+  await assert.rejects(api.printUSB(batch), { name: 'AbortError' });
+  assert.deepEqual(calls, []);
+});
+
+test('a desconexão da Knup exige nova seleção antes da próxima impressão', async () => {
+  const { api, calls, usb, device } = setup();
+  await api.printUSB(batch);
+  await api.printUSB(batch);
+  assert.equal(calls.filter(c => c === 'select').length, 1);
+  usb.disconnect({ device });
+  await api.printUSB(batch);
+  assert.equal(calls.filter(c => c === 'select').length, 2);
+});
+
+test('diálogo separado desenha cópia com nomes extensos em páginas individuais sem usar USB', async () => {
+  const { api, calls, texts, pages } = setup();
+  const name = 'Filé de frango à milanesa com arroz branco e fritas';
+  await api.printBrowser({ ...batch, copy: true, items: [{ name, quantity: 2 }] }, () => calls.push('verify'));
+  assert.deepEqual(calls, ['verify', 'dialog', 'remove']);
+  assert.equal(pages.length, 2);
+  assert.equal(texts.filter(t => t === '2ª VIA').length, 2);
+  assert.ok(texts.join(' ').includes(name.toLocaleUpperCase('pt-BR')));
+});
+
+test('demonstração fica identificada em toda unidade, mesmo em segunda via', async () => {
+  for (const method of ['printUSB', 'printBrowser']) {
+    const { api, texts } = setup();
+    await api[method]({ ...batch, copy: true, demo: true });
+    assert.equal(texts.filter(t => t === 'TESTE • SEM VALOR DE TROCA').length, 5);
+    assert.equal(texts.filter(t => t === '2ª VIA').length, 5);
+  }
+});
+
+test('lotes grandes dividem o envio sem repetir ou truncar unidades', async () => {
+  const { api, writes, texts } = setup();
+  await api.printUSB({ ...batch, items: [{name: 'Água', quantity: 129}] });
+  assert.deepEqual(writes.map(data => data.toString('latin1').split('PRINT 1,1').length - 1), [128, 1]);
+  assert.equal(texts.filter(label => label === '129/129').length, 1);
+});
