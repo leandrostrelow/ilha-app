@@ -34,8 +34,18 @@ for (const module of ['model.js', 'screen-awake.js']) {
   await writeFile(lagerAppPath, (await readFile(lagerAppPath, 'utf8')).replaceAll(`'./${module}'`, `'./${module}?v=${hash}'`));
 }
 
+const finalsAppPath = path.join(destination, 'ilhafinals/app.js');
+let finalsApp = await readFile(finalsAppPath, 'utf8');
+for (const module of ['./model.js', './session.js', '/lagercup/screen-awake.js']) {
+  const source = module.startsWith('/') ? path.join(destination, module) : path.join(destination, 'ilhafinals', module);
+  const hash = createHash('sha256').update(await readFile(source)).digest('hex').slice(0,16);
+  finalsApp = finalsApp.replaceAll('"' + module + '"', '"' + module + '?v=' + hash + '"')
+    .replaceAll("'" + module + "'", "'" + module + "?v=" + hash + "'");
+}
+await writeFile(finalsAppPath, finalsApp);
+
 // Keep public pages, lead forms and the administrative module in the same release.
-for (const [page, assets] of [['menu/index.html', ['menu/tv-weather.js', 'menu/beer-ranking.js', 'menu/beer-ranking.css']], ['lagercup/index.html', ['lagercup/app.js', 'lagercup/styles.css']], ['cresol/index.html', ['cresol/app.js', 'cresol/styles.css']], ['day-use/index.html', ['day-use/register.js','day-use/styles.css']], ['aulas.html', ['aulas.js','aulas.css']], ['adm/index.html', ['adm/bar-bill.js','adm/bar-kitchen-log.js','adm/bar-kitchen-ticket.js','adm/bar-fichas-print.js','adm/leads.js','adm/leads.css','adm/events.js','adm/events.css','adm/day-use.js','adm/day-use.css']], ['eventos/index.html', ['eventos/public.js','eventos/public.css']]]) {
+for (const [page, assets] of [['menu/index.html', ['menu/tv-weather.js', 'menu/beer-ranking.js', 'menu/beer-ranking.css']], ['finalsmasc/index.html', ['ilhafinals/app.js', 'ilhafinals/styles.css']], ['lagercup/index.html', ['lagercup/app.js', 'lagercup/styles.css']], ['cresol/index.html', ['cresol/app.js', 'cresol/styles.css']], ['day-use/index.html', ['day-use/register.js','day-use/styles.css']], ['aulas.html', ['aulas.js','aulas.css']], ['adm/index.html', ['adm/bar-bill.js','adm/bar-kitchen-log.js','adm/bar-kitchen-ticket.js','adm/bar-fichas-print.js','adm/leads.js','adm/leads.css','adm/events.js','adm/events.css','adm/day-use.js','adm/day-use.css']], ['eventos/index.html', ['eventos/public.js','eventos/public.css']]]) {
   const file = path.join(destination, page);
   let html = await readFile(file, 'utf8');
   for (const asset of assets) {
