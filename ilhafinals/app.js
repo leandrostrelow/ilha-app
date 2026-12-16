@@ -4,7 +4,8 @@ import { createScreenAwake } from '/lagercup/screen-awake.js';
 
 const $ = id => document.getElementById(id);
 const teams = ['blue', 'red'];
-const title = { blue: 'Azul', red: 'Vermelha' };
+// Os identificadores do placar são estáveis, mesmo quando as equipes mudam de cor.
+const title = { blue: 'Laranja', red: 'Limão' };
 const number = n => String(n).padStart(2, '0');
 const tv = new URLSearchParams(location.search).get('tv') === '1';
 const dialog = $('editor');
@@ -112,7 +113,7 @@ function historyView(matches, stats) {
     const [a,b] = m.score;
     return `<div class="row"><span class="no">${number(i+1)}</span>
       <div class="result blue ${a>b ? 'won' : ''}">${names(m.blue,'blue')}<small>+${a+(a>b?3:0)} pts</small></div>
-      <div class="final"><b class="${a>b ? 'won' : ''}">${a}</b> × <b class="${b>a ? 'won' : ''}">${b}</b></div>
+      <div class="final"><b class="blue ${a>b ? 'won' : ''}">${a}</b> × <b class="red ${b>a ? 'won' : ''}">${b}</b></div>
       <div class="result red ${b>a ? 'won' : ''}">${names(m.red,'red')}<small>+${b+(b>a?3:0)} pts</small></div></div>`;
   });
   $('history').innerHTML = rows.reverse().join('') || '<p>Os resultados e os pontos de cada equipe aparecem aqui ao fim de cada jogo.</p>';
@@ -225,7 +226,7 @@ function validate() {
     const error = final ? validateResult(values) : '';
     invalid = !!error;
     $('score-info').textContent = error || (final
-      ? `${title[winner(values)]} vence · Azul +${values[0] === 6 ? 9 : values[0]} pts · Vermelha +${values[1] === 6 ? 9 : values[1]} pts`
+      ? `${title[winner(values)]} vence · ${title.blue} +${values[0] === 6 ? 9 : values[0]} pts · ${title.red} +${values[1] === 6 ? 9 : values[1]} pts`
       : 'Salve a parcial ou marque 6 para encerrar o jogo.');
     $('submit').textContent = action === 'correct' ? 'Salvar correção' : final ? 'Encerrar jogo' : 'Salvar parcial';
   }
