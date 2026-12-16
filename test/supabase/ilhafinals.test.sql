@@ -16,7 +16,7 @@ do $$
 declare
   staff uuid:=gen_random_uuid(); outsider uuid:=gen_random_uuid(); account uuid; address text; kind text;
   s jsonb; bad jsonb; rev bigint; i int; slot int; side text; pair jsonb; score jsonb; first_side text;
-  pairs jsonb:='[[0,1],[0,1],[0,1],[2,3],[2,3],[2,4],[3,5],[4,5],[4,5]]';
+  pairs jsonb:='[[0,1],[0,2],[0,3],[1,2],[1,4],[3,4],[4,5],[2,5],[3,5]]';
 begin
   -- Synthetic identities only. This transaction is rolled back on the local CI database.
   foreach account in array array[staff,outsider] loop
@@ -32,7 +32,8 @@ begin
       on conflict on constraint protected_access_accounts_pkey do update set full_name=excluded.full_name,role=excluded.role,permissions=excluded.permissions,active=excluded.active;
   end loop;
   foreach kind in array array['anon','authenticated'] loop
-    if has_table_privilege(kind,'private.ilha_finals_2026','SELECT,UPDATE')
+    if has_function_privilege(kind,'private.ilhafinals_can_complete(integer[],jsonb)','EXECUTE')
+      or has_table_privilege(kind,'private.ilha_finals_2026','SELECT,UPDATE')
       or has_table_privilege(kind,'private.ilha_finals_2026_audit','SELECT,INSERT')
       or has_table_privilege(kind,'public.ilha_finals_2026_snapshot','UPDATE,INSERT,DELETE') then
       raise exception 'Unexpected privilege for %',kind;
@@ -76,10 +77,19 @@ begin
       case when first_side='blue' then 'red' else 'blue' end,'players',pair),rev) then
       raise exception 'Losing side went first';
     end if;
-    if i=4 and not pg_temp.finals_denied('lineup',jsonb_build_object('team',first_side,'players','[0,2]'::jsonb),rev) then
+    if i=2 and not pg_temp.finals_denied('lineup',jsonb_build_object('team',first_side,'players','[1,0]'::jsonb),rev) then
+      raise exception 'Reversed partnership accepted';
+    end if;
+    -- Slot 0 may play three games in a row with different partners, but no fourth.
+    if i=4 and not pg_temp.finals_denied('lineup',jsonb_build_object('team',first_side,'players','[0,4]'::jsonb),rev) then
       raise exception 'Fourth appearance accepted';
     end if;
-    if i=7 and not pg_temp.finals_denied('lineup',jsonb_build_object('team',first_side,'players','[3,4]'::jsonb),rev) then
+    -- Counts alone allow [1,3]. That would leave 4 and 5 needing three games
+    -- each, but only two places with other players and one unique game together.
+    if i=5 and not pg_temp.finals_denied('lineup',jsonb_build_object('team',first_side,'players','[1,3]'::jsonb),rev) then
+      raise exception 'Unfinishable schedule accepted';
+    end if;
+    if i=7 and not pg_temp.finals_denied('lineup',jsonb_build_object('team',first_side,'players','[2,4]'::jsonb),rev) then
       raise exception 'Player 5 would need three appearances in two games';
     end if;
     s:=public.ilhafinals_action('lineup',jsonb_build_object('team',first_side,'players',pair),rev);
@@ -97,6 +107,9 @@ begin
       rev:=rev+2;
     end if;
     side:=case when first_side='blue' then 'red' else 'blue' end;
+    if i=3 and not pg_temp.finals_denied('lineup',jsonb_build_object('team',side,'players','[0,1]'::jsonb),rev) then
+      raise exception 'Partnership from game one accepted again by the responding side';
+    end if;
     s:=public.ilhafinals_action('lineup',jsonb_build_object('team',side,'players',pair),rev);
     rev:=rev+1;
     if s#>'{matches,-1,blue}' is distinct from pair or s#>'{matches,-1,red}' is distinct from pair
@@ -146,6 +159,6 @@ begin
   reset role;
 end $$;
 
-select pass('Ilha Finals: private first lineup, active admin only, revisions, results and three appearances per roster slot');
+select pass('Ilha Finals: private first lineup, active admin only, revisions, results and three different partners per roster slot');
 select * from finish();
 rollback;
