@@ -19,6 +19,10 @@ const PUBLIC_CONSTANTS = Object.freeze({
     LESSONS_SUPABASE_ANON_KEY: 'publishableKey',
     BAR_PUSH_PUBLIC_KEY: 'vapidPublicKey'
   },
+  'ilhafinals/session.js': {
+    SUPABASE_URL: 'supabaseUrl',
+    SUPABASE_ANON_KEY: 'publishableKey'
+  },
   'torneios/index.html': {
     SUPABASE_URL: 'supabaseUrl',
     SUPABASE_ANON_KEY: 'publishableKey'
