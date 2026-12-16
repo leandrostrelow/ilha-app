@@ -179,14 +179,14 @@ function showEditor(action, team) {
     const turn = nextTeam(matches);
     if (!board || (turn !== 'both' && turn !== team)) return message('Confira a vez de escalar no placar.');
     heading = `Escalar ${title[team]} · Jogo ${number(n)}`;
-    const list = options(matches, team);
+    edit.players = options(matches, team);
     const text = n === 1 ? 'A escolha fica em sigilo até as duas equipes confirmarem.' :
       last && !last.finished ? `A outra dupla é ${names(last[team === 'blue' ? 'red' : 'blue'], team === 'blue' ? 'red' : 'blue')}.` :
       'A outra equipe verá a dupla assim que você confirmar.';
-    body = `<p>Escolha dois atletas. ${text}</p><div class="choices ${team}">${list.map(p =>
-      `<label><input type="checkbox" name="player" value="${p.id}" ${p.required ? 'checked disabled' : p.disabled ? 'disabled' : ''}>
-       <span>${p.name}</span><small>${p.required ? 'Obrigatório · ' : ''}${p.count}/3</small></label>`).join('')}</div>
-       ${list.some(p => p.required) ? '<p>Os atletas obrigatórios precisam disputar todos os jogos restantes para completar três.</p>' : ''}`;
+    body = `<p>${text}</p><div class="choices ${team}">${edit.players.map(p =>
+      `<label><input type="checkbox" name="player" value="${p.id}" ${p.required ? 'checked' : ''}>
+       <span>${p.name}</span><small></small><b>${p.count}/3</b></label>`).join('')}</div>
+       <p id="lineup-info" role="status"></p>`;
     label = 'Confirmar dupla';
   } else if (action === 'clear') {
     heading = 'Refazer escalação?';
@@ -215,11 +215,41 @@ function score() {
   return teams.map(t => Number($('form').elements.namedItem(t).value));
 }
 
+function validateLineup() {
+  const ids = selected();
+  const [first, second] = ids;
+  const { players, team } = edit;
+  const hint = $('lineup-info');
+  let reserved = false;
+  for (const input of $('fields').querySelectorAll('input[name="player"]')) {
+    const player = players[Number(input.value)];
+    const previous = ids.length === 1 && !input.checked
+      ? board.matches.findIndex(m => m.finished && m[team].includes(first) && m[team].includes(player.id)) : -1;
+    let reason = '';
+    if (player.required) reason = 'Obrigatório';
+    else if (player.count === 3) reason = 'Completo';
+    else if (previous >= 0) reason = `Dupla do jogo ${number(previous + 1)}`;
+    else if (player.disabled || (ids.length === 1 && !input.checked && !players[first].partners.includes(player.id))) {
+      reason = 'Reservado';
+      reserved = true;
+    }
+    input.disabled = !!reason || (!input.checked && ids.length === 2);
+    input.closest('label').querySelector('small').textContent = reason;
+  }
+  if (players.every(p => p.disabled)) hint.textContent = 'Não há dupla disponível. Confira os jogos anteriores.';
+  else if (players.some(p => p.required)) hint.textContent = 'Os nomes obrigatórios garantem três jogos por atleta, sem repetir dupla.';
+  else if (reserved) hint.textContent = 'Os atletas reservados precisam jogar em outras duplas para todos terem três parceiros diferentes.';
+  else if (ids.length === 2) hint.textContent = 'Desmarque um atleta para trocar a dupla.';
+  else if (ids.length === 1) hint.textContent = `Escolha um novo parceiro para ${players[first].name}.`;
+  else hint.textContent = 'Escolha dois atletas. Vale jogar em sequência, sem repetir a dupla.';
+  return ids.length === 2 && players[first].partners.includes(second);
+}
+
 function validate() {
   const { action } = edit;
   let invalid = false;
   if (action === 'lineup') {
-    invalid = selected().length !== 2;
+    invalid = !validateLineup();
   } else if (action === 'score' || action === 'correct') {
     const values = score();
     const final = values.includes(6) || action === 'correct';
@@ -276,14 +306,7 @@ async function send(action,payload,revision) {
 $('form').addEventListener('input', () => {
   if (edit?.action === 'login') $('error').hidden = true;
 });
-$('form').addEventListener('change', event => {
-  if (edit.action === 'lineup' && selected().length > 2) {
-    event.target.checked = false;
-    $('error').textContent = 'Desmarque um atleta para trocar a dupla.';
-    $('error').hidden = false;
-  } else $('error').hidden = true;
-  validate();
-});
+$('form').addEventListener('change', validate);
 $('form').addEventListener('submit', async event => {
   event.preventDefault();
   if (busy || $('submit').disabled) return;
@@ -308,7 +331,10 @@ $('form').addEventListener('submit', async event => {
     }
     return;
   }
-  if (action === 'lineup') return send(action,{ team, players:selected() },revision);
+  if (action === 'lineup') {
+    if (!validateLineup()) return;
+    return send(action,{ team, players:selected() },revision);
+  }
   if (action === 'clear') return send(action,{},revision);
   const values = score();
   return send(action === 'correct' ? action : values.includes(6) ? 'finish' : 'score',{ score:values },revision);

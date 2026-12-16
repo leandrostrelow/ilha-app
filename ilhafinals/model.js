@@ -57,15 +57,52 @@ export function nextTeam(matches) {
   return completed ? winner(matches[completed - 1].score) : 'both';
 }
 
+// São 15 duplas possíveis por equipe. Testamos combinações, sem permutar a ordem
+// dos jogos, para liberar só duplas que cabem em pelo menos um torneio completo.
+function viablePairs(played, counts) {
+  const candidates = [];
+  for (let a = 0; a < counts.length; a++) {
+    for (let b = a + 1; b < counts.length; b++) {
+      if (counts[a] >= PLAYER_LIMIT || counts[b] >= PLAYER_LIMIT) continue;
+      if (!played.some(pair => pair.includes(a) && pair.includes(b))) candidates.push([a, b]);
+    }
+  }
+  const viable = new Set();
+  const schedule = [];
+  const left = counts.map(count => PLAYER_LIMIT - count);
+  function complete(start, remaining) {
+    if (remaining === 0) {
+      for (const pair of schedule) viable.add(pair);
+      return;
+    }
+    for (let i = start; i <= candidates.length - remaining; i++) {
+      const [a, b] = candidates[i];
+      if (!left[a] || !left[b]) continue;
+      left[a]--;
+      left[b]--;
+      schedule.push(candidates[i]);
+      complete(i + 1, remaining - 1);
+      schedule.pop();
+      left[a]++;
+      left[b]++;
+      if (viable.size === candidates.length) return;
+    }
+  }
+  complete(0, MATCH_COUNT - played.length);
+  return [...viable];
+}
+
 export function options(matches, team) {
-  const stats = summary(matches);
-  const remaining = MATCH_COUNT - stats.completed;
-  const counts = stats[team].counts;
-  // Quem precisa de todas as partidas restantes já deve jogar a próxima.
-  const required = counts.map(count => remaining > 0 && PLAYER_LIMIT - count === remaining);
-  const bothRequired = required.filter(Boolean).length === 2;
-  return TEAMS[team].map((name, id) => ({
-    id, name, count: counts[id], required: required[id],
-    disabled: remaining === 0 || counts[id] >= PLAYER_LIMIT || (bothRequired && !required[id])
-  }));
+  const played = matches.filter(m => m.finished).map(m => m[team]);
+  const counts = summary(matches)[team].counts;
+  const pairs = viablePairs(played, counts);
+  return TEAMS[team].map((name, id) => {
+    const withPlayer = pairs.filter(pair => pair.includes(id));
+    const partners = withPlayer.map(pair => pair.find(player => player !== id));
+    return {
+      id, name, count: counts[id], partners,
+      required: withPlayer.length > 0 && withPlayer.length === pairs.length,
+      disabled: withPlayer.length === 0
+    };
+  });
 }
