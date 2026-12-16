@@ -9,6 +9,7 @@ function finished(score = [6, 3], blue = [0, 1], red = [2, 3]) {
 const pending = { blue: null, red: null, blueReady: false, redReady: false, score: [0, 0], finished: false };
 
 test('Ilha Finals mantém os índices dos atletas de cada equipe', () => {
+  assert.deepEqual(EDITIONS.masc.title, { blue: 'Laranja', red: 'Verde' });
   assert.deepEqual(TEAMS.blue, ['Bernar', 'Patrick', 'Manuel', 'Zal', 'Thiago', 'Romim']);
   assert.deepEqual(TEAMS.red, ['Gabriel Cabelo', 'Maraveiga', 'Leandro', 'Mota', 'Geid', 'Higor Luppi']);
 });
