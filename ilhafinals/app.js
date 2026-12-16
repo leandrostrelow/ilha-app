@@ -1,5 +1,5 @@
 import { TEAMS, nextTeam, options, summary, validateResult, winner } from './model.js';
-import { leave, organize, readBoard, saveAction } from './session.js';
+import { leave, readBoard, saveAction, unlock } from './session.js';
 import { createScreenAwake } from '/lagercup/screen-awake.js';
 
 const $ = id => document.getElementById(id);
@@ -18,7 +18,7 @@ let edit = null;
 
 if (tv) {
   document.body.classList.add('tv');
-  $('television').href = '/ilhafinals';
+  $('television').href = '/finalsmasc';
   $('television').querySelector('span').textContent = 'Sair da TV';
   const awake = createScreenAwake();
   awake.setEnabled(true);
@@ -137,7 +137,7 @@ function update(snapshot) {
   }
   if (!board || snapshot.revision > board.revision) {
     board = snapshot;
-    if (dialog.open && edit?.action !== 'login' && edit?.revision !== board.revision) {
+    if (dialog.open && edit?.action !== 'pin' && edit?.revision !== board.revision) {
       dialog.close();
       message('O placar mudou em outro dispositivo. Confira o jogo e tente novamente.');
     }
@@ -169,11 +169,10 @@ function showEditor(action, team) {
   const n = summary(matches).completed + 1;
   edit = { action, team, revision: board?.revision };
   let heading, body, label;
-  if (action === 'login') {
-    heading = 'Organização';
-    body = `<p>Entre com a conta de administrador do Ilha.</p>
-      <label>E-mail<input name="email" type="email" required autocomplete="username" autofocus></label>
-      <label>Senha<input name="password" type="password" autocomplete="current-password" required></label>`;
+  if (action === 'pin') {
+    heading = 'Organizar o Ilha Finals';
+    body = `<label>Senha do torneio<input name="pin" type="password" inputmode="numeric" required
+      placeholder="4 dígitos" maxlength="4" pattern="[0-9]{4}" autocomplete="off" autofocus></label>`;
     label = 'Entrar';
   } else if (action === 'lineup') {
     const turn = nextTeam(matches);
@@ -269,16 +268,9 @@ function mode(value) {
   render();
 }
 
-async function open(action, team) {
+function open(action, team) {
   if (tv || busy) return;
-  if (!admin) {
-    busy = true;
-    try {
-      if (await organize()) mode(true);
-    } catch (error) { return message(error.message); }
-    finally { busy = false; }
-    if (!admin) return showEditor('login',team);
-  }
+  if (!admin) return showEditor('pin', team);
   if (action === 'organize') return;
   if (action === 'start') return send('start',{},board.revision);
   showEditor(action,team);
@@ -304,24 +296,24 @@ async function send(action,payload,revision) {
 }
 
 $('form').addEventListener('input', () => {
-  if (edit?.action === 'login') $('error').hidden = true;
+  if (edit?.action === 'pin') $('error').hidden = true;
 });
 $('form').addEventListener('change', validate);
 $('form').addEventListener('submit', async event => {
   event.preventDefault();
   if (busy || $('submit').disabled) return;
   const { action, team, revision } = edit;
-  if (action === 'login') {
+  if (action === 'pin') {
     busy = true;
     $('submit').disabled = true;
     $('close').disabled = true;
     try {
-      const fields = $('form').elements;
-      await organize(fields.email.value, fields.password.value);
+      await unlock($('form').elements.pin.value);
       dialog.close();
       mode(true);
       if (team) showEditor('lineup', team);
     } catch (error) {
+      $('form').elements.pin.select();
       $('error').textContent = error.message;
       $('error').hidden = false;
     } finally {
@@ -340,7 +332,11 @@ $('form').addEventListener('submit', async event => {
   return send(action === 'correct' ? action : values.includes(6) ? 'finish' : 'score',{ score:values },revision);
 });
 dialog.addEventListener('cancel', event => { if (busy) event.preventDefault(); });
-dialog.addEventListener('close', () => { if (!dialog.open) $('fields').replaceChildren(); });
+dialog.addEventListener('close', () => {
+  if (dialog.open) return;
+  if (!admin) leave();
+  $('fields').replaceChildren();
+});
 $('close').onclick = () => dialog.close();
 $('organize').onclick = () => admin ? mode(false) : open('organize');
 $('match').addEventListener('click', event => {
