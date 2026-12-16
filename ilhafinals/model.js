@@ -7,7 +7,7 @@ export const TEAMS = Object.freeze({
 export const EDITIONS = Object.freeze({
   masc: {
     teams: TEAMS,
-    title: { blue: 'Laranja', red: 'Limão' },
+    title: { blue: 'Laranja', red: 'Verde' },
     path: '/finalsmasc'
   },
   fem: {
