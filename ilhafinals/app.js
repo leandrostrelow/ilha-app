@@ -1,11 +1,13 @@
-import { TEAMS, nextTeam, options, summary, validateResult, winner } from './model.js';
-import { leave, readBoard, saveAction, unlock } from './session.js';
+import { EDITIONS, nextTeam, options, summary, validateResult, winner } from './model.js';
+import { createSession } from './session.js';
 import { createScreenAwake } from '/lagercup/screen-awake.js';
 
 const $ = id => document.getElementById(id);
 const teams = ['blue', 'red'];
 // Os identificadores do placar são estáveis, mesmo quando as equipes mudam de cor.
-const title = { blue: 'Laranja', red: 'Limão' };
+const edition = document.documentElement.dataset.edition;
+const { title, teams: TEAMS, path } = EDITIONS[edition];
+const { leave, readBoard, saveAction, unlock } = createSession(edition);
 const number = n => String(n).padStart(2, '0');
 const tv = new URLSearchParams(location.search).get('tv') === '1';
 const dialog = $('editor');
@@ -18,7 +20,7 @@ let edit = null;
 
 if (tv) {
   document.body.classList.add('tv');
-  $('television').href = '/finalsmasc';
+  $('television').href = path;
   $('television').querySelector('span').textContent = 'Sair da TV';
   const awake = createScreenAwake();
   awake.setEnabled(true);
@@ -56,7 +58,7 @@ function roster(team, stats, current) {
     const count = stats[team].counts[id];
     const playing = current?.[team]?.includes(id);
     return `<li class="${playing ? 'playing' : ''}"><b>${name}</b>
-      ${playing ? `<small>${current.startedAt ? 'Em jogo' : 'Escalado'}</small>` : ''}
+      ${playing ? `<small>${current.startedAt ? 'Em jogo' : edition === 'fem' ? 'Na dupla' : 'Escalado'}</small>` : ''}
       <span class="pips" aria-hidden="true">${[1,2,3].map(n => `<i class="${n <= count ? 'done' : playing && n === count+1 ? 'now' : ''}"></i>`).join('')}</span>
       <span class="count">${count}/3</span></li>`;
   });
@@ -178,7 +180,7 @@ function showEditor(action, team) {
     const turn = nextTeam(matches);
     if (!board || (turn !== 'both' && turn !== team)) return message('Confira a vez de escalar no placar.');
     heading = `Escalar ${title[team]} · Jogo ${number(n)}`;
-    edit.players = options(matches, team);
+    edit.players = options(matches, team, TEAMS);
     const text = n === 1 ? 'A escolha fica em sigilo até as duas equipes confirmarem.' :
       last && !last.finished ? `A outra dupla é ${names(last[team === 'blue' ? 'red' : 'blue'], team === 'blue' ? 'red' : 'blue')}.` :
       'A outra equipe verá a dupla assim que você confirmar.';

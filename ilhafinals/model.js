@@ -3,6 +3,23 @@ export const TEAMS = Object.freeze({
   red: Object.freeze(['Gabriel Cabelo', 'Maraveiga', 'Leandro', 'Mota', 'Geid', 'Higor Luppi'])
 });
 
+// Os índices de cada lado são os mesmos usados nas escalações e no histórico.
+export const EDITIONS = Object.freeze({
+  masc: {
+    teams: TEAMS,
+    title: { blue: 'Laranja', red: 'Limão' },
+    path: '/finalsmasc'
+  },
+  fem: {
+    teams: Object.freeze({
+      blue: Object.freeze(['Vanessa', 'Isabela', 'Lorena', 'Lorenza', 'Arthur', 'Fernanda']),
+      red: Object.freeze(['Aline', 'Alana', 'Manu', 'Lays', 'Jaci', 'Betina'])
+    }),
+    title: { blue: 'Rosa', red: 'Lilás' },
+    path: '/finalsfem'
+  }
+});
+
 const MATCH_COUNT = 9;
 const PLAYER_LIMIT = 3;
 
@@ -92,11 +109,11 @@ function viablePairs(played, counts) {
   return [...viable];
 }
 
-export function options(matches, team) {
+export function options(matches, team, teams = TEAMS) {
   const played = matches.filter(m => m.finished).map(m => m[team]);
   const counts = summary(matches)[team].counts;
   const pairs = viablePairs(played, counts);
-  return TEAMS[team].map((name, id) => {
+  return teams[team].map((name, id) => {
     const withPlayer = pairs.filter(pair => pair.includes(id));
     const partners = withPlayer.map(pair => pair.find(player => player !== id));
     return {

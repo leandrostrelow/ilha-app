@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { TEAMS, nextTeam, options, summary, validateResult } from '../ilhafinals/model.js';
+import { EDITIONS, TEAMS, nextTeam, options, summary, validateResult } from '../ilhafinals/model.js';
 
 function finished(score = [6, 3], blue = [0, 1], red = [2, 3]) {
   return { blue, red, blueReady: true, redReady: true, score, finished: true };
@@ -141,4 +141,22 @@ test('Todas as escalações disponíveis permitem nove jogos com três parceiros
   }
   // As 70 combinações completas de nove duplas distintas continuam acessíveis.
   assert.equal(states.size, 70);
+});
+
+test('Rosa e Lilás mantêm os índices corretos na escalação e bloqueiam apenas as parcerias já usadas', () => {
+  const {teams, title, path} = EDITIONS.fem;
+  assert.equal(path, '/finalsfem');
+  assert.deepEqual(title, {blue:'Rosa', red:'Lilás'});
+  assert.deepEqual(teams.blue, ['Vanessa', 'Isabela', 'Lorena', 'Lorenza', 'Arthur', 'Fernanda']);
+  assert.deepEqual(teams.red, ['Aline', 'Alana', 'Manu', 'Lays', 'Jaci', 'Betina']);
+  const matches = [finished([6, 4], [4, 5], [0, 1])];
+  for (const side of ['blue','red']) {
+    const players = options(matches,side,teams);
+    assert.deepEqual(players.map(p => p.name), teams[side]);
+    const [a,b] = matches[0][side];
+    assert.equal(players[a].count, 1);
+    assert.ok(!players[a].partners.includes(b));
+    assert.ok(!players[b].partners.includes(a));
+    assert.ok(players[a].partners.includes(2));
+  }
 });
