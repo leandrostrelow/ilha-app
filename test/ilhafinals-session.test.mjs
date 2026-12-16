@@ -1,6 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readBoard, unlock, saveAction, leave } from '../ilhafinals/session.js';
+import { createSession } from '../ilhafinals/session.js';
+
+const { readBoard, unlock, saveAction, leave } = createSession('masc');
 
 const action = '/rest/v1/rpc/ilhafinals_action';
 const sample = () => String(Math.floor(Math.random() * 10000)).padStart(4, '0');
@@ -81,4 +83,30 @@ test('conflito de revisão e timeout não repetem uma ação e a sessão expirad
   await assert.rejects(save(), { status: 401 });
   assert.equal(requests.filter(r => r.path === action).length, 4);
   assert.equal(requests.length, 5);
+});
+
+test('as edições usam sessões, ações e leituras independentes', async t => {
+  const { requests, respond } = fixture(t);
+  const fem = createSession('fem');
+  assert.throws(() => createSession('outra'), /desconhecido/);
+  const pin = sample();
+  respond({token:'masc-test'});
+  await unlock(pin);
+  await assert.rejects(fem.saveAction('start', {}, 1), { status: 401 });
+  respond({token:'fem-test'});
+  await fem.unlock(pin);
+  respond({ revision: 0 });
+  await fem.readBoard();
+  respond({ revision: 1 });
+  await fem.saveAction('lineup', {team:'red',players:[1,5]}, 0);
+  fem.leave();
+  respond({ revision: 3 });
+  await saveAction('score', {score:[1,1]}, 2);
+  assert.deepEqual(requests.map(r => r.path.split('/').at(-1)), [
+    'ilhafinals_unlock', 'ilhafinalsfem_unlock', 'ilhafinalsfem_public_state',
+    'ilhafinalsfem_action', 'ilhafinals_action'
+  ]);
+  assert.deepEqual(requests[2].body, {});
+  assert.equal(requests[3].body.p_token, 'fem-test');
+  assert.equal(requests[4].body.p_token, 'masc-test');
 });

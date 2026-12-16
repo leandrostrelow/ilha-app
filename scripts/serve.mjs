@@ -93,7 +93,7 @@ const server = http.createServer(async (request, response) => {
 
   const extension = path.extname(file).toLowerCase();
   const noCache = new Set(['/service-worker.js', '/torneios/service-worker.js', '/torneios/manifest.json', '/auto-update.js', '/app-version.json', '/', '/adm', '/admbar', '/bar', '/menu', '/torneios', '/quadras']);
-  const noCachePage = noCache.has(pathname) || pathname === '/bet' || pathname.startsWith('/bet/') || pathname === '/finalsmasc' || pathname === '/finalsmasc/' || pathname.startsWith('/ilhafinals/') || pathname === '/lagercup' || pathname.startsWith('/lagercup/');
+  const noCachePage = noCache.has(pathname) || pathname === '/bet' || pathname.startsWith('/bet/') || pathname === '/finalsfem' || pathname.startsWith('/finalsfem/') || pathname === '/finalsmasc' || pathname === '/finalsmasc/' || pathname.startsWith('/ilhafinals/') || pathname === '/lagercup' || pathname.startsWith('/lagercup/');
   response.writeHead(200, {
     'Content-Type': contentTypes.get(extension) || 'application/octet-stream',
     'Cache-Control': noCachePage ? 'no-cache, no-store, must-revalidate' : 'no-cache'
