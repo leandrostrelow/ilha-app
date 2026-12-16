@@ -25,11 +25,11 @@ begin
 end $$;
 revoke all on function private.ilhafinals_can_complete(integer[], jsonb) from public, anon, authenticated;
 
-create or replace function private.ilhafinals_action(p_action text, p_payload jsonb, p_expected_revision bigint)
-returns jsonb language plpgsql security definer set search_path='' as $$
+-- Mutation core is reachable only through a trusted tournament wrapper.
+create function private.ilhafinals_apply(p_action text, p_payload jsonb, p_expected_revision bigint, actor_id uuid)
+returns jsonb language plpgsql security invoker set search_path='' as $$
 declare
   event_row private.ilha_finals_2026%rowtype;
-  actor_id uuid := auth.uid();
   games jsonb;
   game jsonb;
   n integer;
@@ -46,9 +46,6 @@ declare
   red integer;
   projection jsonb;
 begin
-  if actor_id is null or public.current_user_role() is distinct from 'admin' then
-    raise exception 'Acesso restrito à organização.' using errcode='42501';
-  end if;
   select * into strict event_row from private.ilha_finals_2026 where singleton for update;
   if p_expected_revision is distinct from event_row.revision then
     raise exception 'O placar mudou. Atualize antes de continuar.' using errcode='40001';
@@ -164,4 +161,15 @@ begin
   projection := jsonb_build_object('matches',games,'revision',event_row.revision,'updated_at',event_row.updated_at);
   update public.ilha_finals_2026_snapshot set snapshot=projection where singleton;
   return projection;
+end $$;
+revoke all on function private.ilhafinals_apply(text,jsonb,bigint,uuid) from public, anon, authenticated, service_role;
+
+-- Keep the current admin check in place until the PIN migration is applied.
+create or replace function private.ilhafinals_action(p_action text, p_payload jsonb, p_expected_revision bigint)
+returns jsonb language plpgsql security definer set search_path='' as $$
+begin
+  if auth.uid() is null or public.current_user_role() is distinct from 'admin' then
+    raise exception 'Acesso restrito à organização.' using errcode='42501';
+  end if;
+  return private.ilhafinals_apply(p_action,p_payload,p_expected_revision,auth.uid());
 end $$;
