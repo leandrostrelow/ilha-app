@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { EDITIONS, TEAMS, games, needsTieBreak, nextTeam, options, summary, validateLive, validateResult, winner } from '../ilhafinals/model.js';
+import { EDITIONS, TEAMS, nextTeam, options, summary, validateLive, validateResult, winner } from '../ilhafinals/model.js';
 
 const { masc, fem } = EDITIONS;
 
@@ -13,24 +13,25 @@ const pending = { blue: null, red: null, blueReady: false, redReady: false, scor
 test('Ilha Finals mantém os índices dos atletas de cada equipe', () => {
   assert.deepEqual(EDITIONS.masc.title, { blue: 'Laranja', red: 'Verde' });
   assert.equal(masc.path, '/finalsmasc');
+  assert.equal(masc.matchCount, 12);
+  assert.equal(masc.playerLimit, 3);
   assert.equal(TEAMS.blue[masc.captains.blue], 'Patrick');
   assert.equal(TEAMS.red[masc.captains.red], 'Higor Luppi');
-  assert.deepEqual(TEAMS.blue, ['Bernar', 'Patrick', 'Manuel', 'Zal', 'Thiago', 'Romim', 'Arthur Machado']);
-  assert.deepEqual(TEAMS.red, ['Gabriel Cabelo', 'Maraveiga', 'Renato', 'Mota', 'Geid', 'Higor Luppi', 'Arthur Pedra']);
+  assert.deepEqual(TEAMS.blue, ['Bernar', 'Patrick', 'Manuel', 'Zal', 'Thiago', 'Romim', 'Arthur Machado', 'Glen']);
+  assert.deepEqual(TEAMS.red, ['Gabriel Cabelo', 'Maraveiga', 'Renato', 'Mota', 'Geid', 'Higor Luppi', 'Arthur Pedra', 'Leandro']);
 });
 
 test('O primeiro confronto às cegas só informa quem ainda deve escalar', () => {
   for (const config of [masc, fem]) {
-    const opening = config.twoSets ? { ...pending, score: [[0, 0], [0, 0], [0, 0]] } : pending;
     assert.equal(nextTeam([], config), 'both');
-    assert.equal(nextTeam([opening], config), 'both');
+    assert.equal(nextTeam([pending], config), 'both');
     for (const team of ['blue', 'red']) {
-      const hidden = { ...opening, [team + 'Ready']: true };
+      const hidden = { ...pending, [team + 'Ready']: true };
       assert.equal(nextTeam([hidden], config), team === 'blue' ? 'red' : 'blue');
       assert.deepEqual(summary([hidden], config), summary([], config));
       assert.deepEqual(options([hidden], team, config), options([], team, config));
     }
-    assert.equal(nextTeam([{ ...opening, blueReady: true, redReady: true }], config), null);
+    assert.equal(nextTeam([{ ...pending, blueReady: true, redReady: true }], config), null);
   }
 });
 
@@ -123,7 +124,7 @@ test('O título é decidido após nove jogos por pontos e depois por vitórias',
 
 function completeSchedules(config) {
   const { matchCount, playerLimit } = config;
-  const score = config.twoSets ? [[6, 1], [6, 4], [0, 0]] : [6, 1];
+  const score = [6, 1];
   // A ordem dos jogos não interfere nas parcerias restantes.
   let states = new Map([['', []]]);
   for (let game = 1; game <= matchCount; game++) {
@@ -159,11 +160,6 @@ test('Todas as escalações disponíveis permitem nove jogos com três parceiros
   assert.equal(completeSchedules(fem), 70);
 });
 
-test('Todas as escalações disponíveis permitem sete jogos com dois parceiros por atleta no masculino', () => {
-  // 360 ciclos de sete jogadores mais 105 combinações de um ciclo de três com um de quatro.
-  assert.equal(completeSchedules(masc), 465);
-});
-
 test('Rosa e Lilás mantêm os índices corretos na escalação e bloqueiam apenas as parcerias já usadas', () => {
   const {teams, title, path} = EDITIONS.fem;
   assert.equal(path, '/finalsfem');
@@ -182,103 +178,115 @@ test('Rosa e Lilás mantêm os índices corretos na escalação e bloqueiam apen
   }
 });
 
-test('Os dois sets valem games e a vitória rende um único bônus, inclusive no tie-break', () => {
-  const score = [[6, 3], [4, 6], [7, 5]];
-  const matches = [finished(score, [0, 6], [5, 6])];
-  assert.equal(needsTieBreak(score), true);
-  assert.deepEqual(games(score), [10, 9]);
-  assert.equal(winner(score), 'blue');
-  assert.deepEqual(summary(matches, masc), {
-    blue: { games: 10, wins: 1, points: 13, counts: [1, 0, 0, 0, 0, 0, 1] },
-    red: { games: 9, wins: 0, points: 9, counts: [0, 0, 0, 0, 0, 1, 1] },
-    completed: 1, champion: null
-  });
-  const next = finished([[5, 6], [0, 6], [0, 0]]);
-  assert.equal(needsTieBreak(next.score), false);
-  assert.equal(winner(next.score), 'red');
-  assert.deepEqual(summary([...matches, { ...next, finished: false }], masc), summary(matches, masc));
-  assert.equal(summary([...matches, next], masc).red.points, 24);
-});
+const mensPairs = [
+  [0,1], [0,2], [0,3], [1,2], [1,3], [2,4],
+  [3,5], [4,6], [4,7], [5,6], [5,7], [6,7]
+];
 
-test('Mesmo vencendo menos games, quem ganhou o tie-break escala primeiro', () => {
-  const matches = [finished([[6, 0], [5, 6], [8, 10]])];
-  assert.ok(summary(matches, masc).blue.points > summary(matches, masc).red.points);
-  assert.equal(nextTeam(matches, masc), 'red');
-  const lineup = { ...pending, score: [[0, 0], [0, 0], [0, 0]], redReady: true, red: [0, 6] };
-  assert.equal(nextTeam([...matches, lineup], masc), 'blue');
-  matches[0].score = [[6, 0], [5, 6], [10, 8]];
-  assert.equal(nextTeam(matches, masc), 'blue');
-});
-
-test('Parciais seguem a ordem dos sets e só aceitam um tie-break se cada equipe venceu um set', () => {
-  const zero = [0, 0];
-  for (const score of [
-    [zero, zero, zero], [[4, 3], zero, zero], [[5, 5], zero, zero], [[6, 5], zero, zero],
-    [[6, 2], [5, 5], zero], [[6, 5], [5, 6], zero], [[2, 6], [6, 4], [7, 6]],
-    [[5, 6], [6, 1], [15, 15]]
-  ]) {
-    assert.equal(validateLive(score, masc), '');
-    assert.ok(validateResult(score, masc));
-    assert.equal(winner(score), null);
+test('No masculino o tie-break em 5 × 5 fecha o jogo em 6 × 5 e vale um game', () => {
+  assert.equal(validateLive([5, 5], masc), '');
+  assert.match(validateResult([5, 5], masc), /tie-break/);
+  for (const score of [[6, 5], [5, 6], [6, 0], [0, 6]]) {
+    assert.equal(validateResult(score, masc), '');
+    assert.ok(validateLive(score, masc));
   }
-  for (const score of [
-    null, [], [6, 1], [[6, 0], [6, 1]], [[6, 1], [6, 0], zero, zero],
-    [[4, 4], [1, 0], zero], [[6, 6], zero, zero], [[6, 0], [6, 6], zero],
-    [[6, 0], [0, 7], zero], [[6, 1], [6, 1], [7, 3]], [[5, 6], zero, [1, 0]],
-    [[4, 6], [6, 0], [8, 5]], [[6, 2], [4, 6], [10, 7]], [[0, 6], [6, 4], [998, 1000]]
-  ]) {
+  for (const score of [[6, 6], [7, 5], [8, 6], [[6, 3], [5, 6], [7, 5]]]) {
     assert.ok(validateResult(score, masc));
     assert.ok(validateLive(score, masc));
   }
-  for (const bad of [null, [6], [1, 2, 3], [-1, 6], [1.5, 6], [6, '2'], [NaN, 3]]) {
-    for (const i of [0, 1, 2]) {
-      const score = [[6, 3], [4, 6], [7, 3]];
-      score[i] = bad;
-      assert.ok(validateResult(score, masc));
-      assert.ok(validateLive(score, masc));
+  const history = [finished([6, 0]), finished([5, 6], [0, 7], [1, 7])];
+  assert.equal(winner(history[1].score), 'red');
+  const stats = summary(history, masc);
+  assert.equal(stats.blue.points, 14);
+  assert.equal(stats.red.points, 9);
+  assert.equal(nextTeam(history, masc), 'red');
+  assert.equal(nextTeam([...history, { ...pending, redReady: true, red: [0, 6] }], masc), 'blue');
+});
+
+test('Glen e Leandro podem jogar três vezes seguidas, com parceiros diferentes', () => {
+  const matches = [];
+  for (let partner = 0; partner < 3; partner++) {
+    for (const team of ['blue', 'red']) {
+      const roster = options(matches, team, masc);
+      assert.deepEqual(roster[7].partners, [0, 1, 2, 3, 4, 5, 6].slice(partner));
+      assert.equal(roster[7].count, partner);
+      if (partner > 0) assert.ok(!roster[partner - 1].partners.includes(7));
     }
+    const pair = [7, partner];
+    matches.push(finished([6, 2], pair, pair));
+  }
+  for (const team of ['blue', 'red']) {
+    assert.equal(options(matches, team, masc)[7].disabled, true);
+    assert.equal(summary(matches, masc)[team].counts[7], 3);
   }
 });
 
-test('O desempate termina em 7 com dois de vantagem ou ao abrir dois após 6 iguais', () => {
-  for (let blue = 0; blue <= 12; blue++) {
-    for (let red = 0; red <= 12; red++) {
-      const score = [[6, 0], [0, 6], [blue, red]];
-      const max = Math.max(blue, red);
-      const gap = Math.abs(blue - red);
-      const final = (max === 7 && gap >= 2) || (max > 7 && gap === 2);
-      assert.equal(validateResult(score, masc) === '', final);
-      assert.equal(validateLive(score, masc) === '', max < 7 || gap < 2);
-      assert.equal(winner(score), final ? (blue > red ? 'blue' : 'red') : null);
-    }
+test('Reserva as últimas parcerias do masculino, mesmo quando a contagem isolada permitiria outra dupla', () => {
+  const history = mensPairs.map(pair => finished([6, 3], pair, pair));
+  for (const team of ['blue', 'red']) {
+    // Formar [4, 5] deixaria só uma vaga para cada um deles, mas tanto 6 quanto
+    // 7 ainda precisam de três parceiros distintos entre os quatro atletas.
+    const roster = options(history.slice(0, 7), team, masc);
+    assert.deepEqual(roster[4].partners, [6, 7]);
+    assert.deepEqual(roster[5].partners, [6, 7]);
+    const final = options(history.slice(0, 11), team, masc);
+    assert.deepEqual(final.filter(p => p.required).map(p => p.id), [6, 7]);
+    assert.ok(options(history, team, masc).every(p => p.disabled && !p.required));
+    assert.ok(summary(history, masc)[team].counts.every(n => n === 3));
   }
 });
 
-test('O título masculino espera o sétimo jogo e usa o total de vitórias se os pontos empatarem', () => {
-  const matches = Array.from({ length: 7 }, (_, i) => {
-    const pair = [i, (i + 1) % 7];
-    const score = i < 4 ? [[6, 5], [6, 5], [0, 0]] : [[5, 6], [3, 6], [0, 0]];
-    return finished(score, pair, pair);
-  });
-  assert.equal(summary(matches.slice(0, 6), masc).champion, null);
-  assert.equal(summary(matches, masc).champion, 'red');
-  matches[6].score = [[5, 6], [4, 6], [0, 0]];
+test('As 19.355 tabelas distintas de 12 duplas continuam disponíveis no masculino', () => {
+  // Uma ordem canônica por tabela para não percorrer também as 12! permutações.
+  const history = [];
+  function count() {
+    if (history.length === masc.matchCount) return 1;
+    const players = options(history, 'blue', masc);
+    const a = players.find(p => p.count < masc.playerLimit);
+    assert.ok(!a.disabled);
+    const previous = history.at(-1)?.blue;
+    let total = 0;
+    for (const b of a.partners) {
+      assert.ok(players[b].partners.includes(a.id));
+      if (a.id === previous?.[0] && b <= previous[1]) continue;
+      const pair = [a.id, b];
+      history.push(finished([6, 1], pair, pair));
+      total += count();
+      history.pop();
+    }
+    return total;
+  }
+  assert.equal(count(), 19355);
+});
+
+test('O masculino só decide a campeã no 12º confronto, por pontos e depois por vitórias', () => {
+  const matches = mensPairs.map((pair, i) => finished(i < 7 ? [6, 5] : [i < 10 ? 3 : 4, 6], pair, pair));
+  assert.equal(summary(matches.slice(0, 11), masc).champion, null);
   const stats = summary(matches, masc);
   assert.equal(stats.blue.points, stats.red.points);
+  assert.equal(stats.blue.wins, 7);
   assert.equal(stats.champion, 'blue');
   assert.equal(nextTeam(matches, masc), null);
-  assert.ok(options(matches, 'blue', masc).every(p => p.disabled && !p.required));
+  matches[11].score = [3, 6];
+  assert.equal(summary(matches, masc).champion, 'red');
 });
 
-test('Duas partidas seguidas são permitidas com outro parceiro e a terceira fica bloqueada', () => {
-  const score = [[6, 3], [6, 4], [0, 0]];
+test('O bônus único do BEER SCORE altera só o total da equipe indicada no masculino', () => {
+  const matches = mensPairs.map((pair, i) => finished(i < 6 ? [6, 4] : [4, 6], pair, pair));
+  const tied = summary(matches, masc);
+  assert.equal(tied.completed, 12);
+  assert.equal(tied.champion, null);
+  assert.equal(tied.blue.points, 78);
+  assert.equal(tied.red.points, 78);
   for (const team of ['blue', 'red']) {
-    const history = [finished(score, [0, 6], [0, 6])];
-    const players = options(history, team, masc);
-    assert.equal(players[6].name, masc.teams[team][6]);
-    assert.deepEqual(players[6].partners.sort(), [1, 2, 3, 4, 5]);
-    assert.ok(!players[0].partners.includes(6));
-    history.push(finished(score, [1, 6], [1, 6]));
-    assert.equal(options(history, team, masc)[6].disabled, true);
+    const bonus = { team };
+    const expected = { ...tied, champion: team, [team]: { ...tied[team], points: 81 } };
+    assert.deepEqual(summary(matches, masc, bonus), expected);
+    assert.deepEqual(summary(matches, masc, bonus), expected);
+    assert.equal(summary(matches.slice(0, 11), masc, bonus).champion, null);
+    const female = [finished()];
+    assert.deepEqual(summary(female, fem, bonus), summary(female, fem));
   }
+  assert.deepEqual(summary(matches, masc, { team: 'other' }), tied);
+  assert.deepEqual(summary(matches, masc, null), tied);
 });
