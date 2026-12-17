@@ -18,7 +18,12 @@ declare
   wrong_pin text:=lpad(((test_pin::int+1)%10000)::text,4,'0');
   token uuid; session_actor uuid; kind text;
   s jsonb; bad jsonb; rev bigint; i int; slot int; side text; pair jsonb; score jsonb; first_side text;
-  pairs jsonb:='[[0,1],[0,2],[0,3],[1,2],[1,4],[3,4],[4,5],[2,5],[3,5]]';
+  pairs jsonb:='[[0,1],[0,2],[2,3],[3,4],[4,5],[5,6],[6,1]]';
+  scores jsonb:='[
+    [[6,3],[6,5],[0,0]], [[5,6],[6,5],[7,5]], [[6,4],[5,6],[9,7]],
+    [[3,6],[5,6],[0,0]], [[6,3],[6,0],[0,0]], [[6,0],[6,1],[0,0]], [[6,0],[6,0],[0,0]]
+  ]';
+  corrected jsonb:='[[6,0],[5,6],[6,8]]';
 begin
   foreach kind in array array['anon','authenticated'] loop
     if has_function_privilege(kind,'public.ilhafinals_action(text,jsonb,bigint)','EXECUTE')
@@ -92,13 +97,13 @@ begin
   end if;
   for bad in select value from jsonb_array_elements('[
     null,[],{},{"players":[0,1]},{"team":"red"},{"team":"green","players":[0,1]},
-    {"team":"red","players":[0,0]},{"team":"blue","players":[0,6]},{"team":"blue","players":["0",1]},
+    {"team":"red","players":[0,0]},{"team":"blue","players":[0,7]},{"team":"blue","players":["0",1]},
     {"team":"blue","players":[0,1,2]},{"team":"blue","players":[0,1],"startedAt":123}
   ]') loop
     if not pg_temp.finals_denied('lineup',bad,0) then raise exception 'Malformed lineup accepted'; end if;
   end loop;
-  s:=public.ilhafinals_action('lineup','{"team":"red","players":[3,5]}',0,token);
-  if s#>'{matches,0}' is distinct from '{"blue":null,"red":null,"blueReady":false,"redReady":true,"startedAt":null,"score":[0,0],"finished":false}'::jsonb
+  s:=public.ilhafinals_action('lineup','{"team":"red","players":[3,6]}',0,token);
+  if s#>'{matches,0}' is distinct from '{"blue":null,"red":null,"blueReady":false,"redReady":true,"startedAt":null,"score":[[0,0],[0,0],[0,0]],"finished":false}'::jsonb
     or s is distinct from public.ilhafinals_public_state()
     or not pg_temp.finals_denied('lineup','{"team":"blue","players":[4,5]}',0,'40001')
     or not pg_temp.finals_denied('lineup','{"team":"red","players":[0,1]}',1)
@@ -109,7 +114,7 @@ begin
   if s->'matches'<>'[]'::jsonb then raise exception 'Clear before start'; end if;
   rev:=2;
   first_side:='blue';
-  for i in 1..9 loop
+  for i in 1..7 loop
     pair:=pairs->(i-1);
     if i>1 and not pg_temp.finals_denied('lineup',jsonb_build_object('team',
       case when first_side='blue' then 'red' else 'blue' end,'players',pair),rev) then
@@ -118,17 +123,17 @@ begin
     if i=2 and not pg_temp.finals_denied('lineup',jsonb_build_object('team',first_side,'players','[1,0]'::jsonb),rev) then
       raise exception 'Reversed partnership accepted';
     end if;
-    -- Slot 0 may play three games in a row with different partners, but no fourth.
-    if i=4 and not pg_temp.finals_denied('lineup',jsonb_build_object('team',first_side,'players','[0,4]'::jsonb),rev) then
-      raise exception 'Fourth appearance accepted';
+    -- Slot 0 may play twice in a row with distinct partners, but not a third time.
+    if i=3 and not pg_temp.finals_denied('lineup',jsonb_build_object('team',first_side,'players','[0,4]'::jsonb),rev) then
+      raise exception 'Third appearance accepted';
     end if;
-    -- Counts alone allow [1,3]. That would leave 4 and 5 needing three games
-    -- each, but only two places with other players and one unique game together.
-    if i=5 and not pg_temp.finals_denied('lineup',jsonb_build_object('team',first_side,'players','[1,3]'::jsonb),rev) then
+    -- Closing the cycle with [1,4] leaves two matches for slots 5 and 6.
+    -- Both have room for two appearances, but only one distinct pair is left.
+    if i=5 and not pg_temp.finals_denied('lineup',jsonb_build_object('team',first_side,'players','[1,4]'::jsonb),rev) then
       raise exception 'Unfinishable schedule accepted';
     end if;
-    if i=7 and not pg_temp.finals_denied('lineup',jsonb_build_object('team',first_side,'players','[2,4]'::jsonb),rev) then
-      raise exception 'Player 5 would need three appearances in two games';
+    if i=6 and not pg_temp.finals_denied('lineup',jsonb_build_object('team',first_side,'players','[1,5]'::jsonb),rev) then
+      raise exception 'Slot 6 would need two appearances in one game';
     end if;
     s:=public.ilhafinals_action('lineup',jsonb_build_object('team',first_side,'players',pair),rev,token);
     rev:=rev+1;
@@ -137,54 +142,79 @@ begin
     elsif i>1 and s#>array['matches','-1',first_side] is distinct from pair then
       raise exception 'Winning pair hidden';
     end if;
-    if not pg_temp.finals_denied('correct','{"score":[1,6]}',rev) then raise exception 'Earlier result changed'; end if;
+    if not pg_temp.finals_denied('correct','{"score":[[1,6],[3,6],[0,0]]}',rev) then raise exception 'Earlier result changed'; end if;
     if i=2 then
       s:=public.ilhafinals_action('clear','{}',rev,token);
-      if jsonb_array_length(s->'matches')<>1 or s#>'{matches,0,score}'<>'[3,6]'::jsonb then raise exception 'History lost'; end if;
+      if jsonb_array_length(s->'matches')<>1 or s#>'{matches,0,score}' is distinct from corrected then raise exception 'History lost'; end if;
       s:=public.ilhafinals_action('lineup',jsonb_build_object('team',first_side,'players',pair),rev+1,token);
       rev:=rev+2;
     end if;
     side:=case when first_side='blue' then 'red' else 'blue' end;
-    if i=3 and not pg_temp.finals_denied('lineup',jsonb_build_object('team',side,'players','[0,1]'::jsonb),rev) then
+    if i=2 and not pg_temp.finals_denied('lineup',jsonb_build_object('team',side,'players','[0,1]'::jsonb),rev) then
       raise exception 'Partnership from game one accepted again by the responding side';
     end if;
     s:=public.ilhafinals_action('lineup',jsonb_build_object('team',side,'players',pair),rev,token);
     rev:=rev+1;
     if s#>'{matches,-1,blue}' is distinct from pair or s#>'{matches,-1,red}' is distinct from pair
-      or not pg_temp.finals_denied('score','{"score":[1,2]}',rev)
-      or not pg_temp.finals_denied('finish','{"score":[6,3]}',rev) then raise exception 'Reveal/start conditions failed'; end if;
+      or not pg_temp.finals_denied('score','{"score":[[1,2],[0,0],[0,0]]}',rev)
+      or not pg_temp.finals_denied('finish','{"score":[[6,3],[6,1],[0,0]]}',rev) then raise exception 'Reveal/start conditions failed'; end if;
     s:=public.ilhafinals_action('start','{}',rev,token);
     rev:=rev+1;
     if s#>>'{matches,-1,startedAt}' is null or not pg_temp.finals_denied('start','{}',rev)
-      or not pg_temp.finals_denied('clear','{}',rev) or not pg_temp.finals_denied('score','{"score":[6,3]}',rev) then
-      raise exception 'Invalid live game action';
-    end if;
-    for bad in select value from jsonb_array_elements('[
-      {},{"score":[5,4]},{"score":[6,6]},{"score":[6,-1]},{"score":[6,"2"]},{"score":[6,1.3]},
-      {"score":[7,5]},{"score":[6,1],"extra":true},{"score":[6,1,2]}
-    ]') loop
-      if not pg_temp.finals_denied('finish',bad,rev) then raise exception 'Bad finish accepted'; end if;
-    end loop;
-    s:=public.ilhafinals_action('score','{"score":[5,5]}',rev,token);
-    if s#>'{matches,-1,score}' is distinct from '[5,5]'::jsonb then raise exception 'Live score failed'; end if;
-    score:=jsonb_build_array(6,case when i=1 then 3 when i=2 then 5 else 0 end);
-    s:=public.ilhafinals_action('finish',jsonb_build_object('score',score),rev+1,token);
-    rev:=rev+2;
-    if not pg_temp.finals_denied('clear','{}',rev) or not pg_temp.finals_denied('score','{"score":[0,0]}',rev) then
-      raise exception 'Closed result mutated';
-    end if;
+      or not pg_temp.finals_denied('clear','{}',rev) then raise exception 'Invalid live game action'; end if;
+
     if i=1 then
-      s:=public.ilhafinals_action('correct','{"score":[3,6]}',rev,token);
-      rev:=rev+1;
+      -- Reject malformed scores, skipped sets, unnecessary or impossible tie-breaks.
+      for bad in select value from jsonb_array_elements('[
+        {},{"score":[6,3]},{"score":[[6,1],[6,0]]},{"score":[[6,1],[6,0],[0,0]],"extra":true},
+        {"score":[[6,6],[6,1],[0,0]]},{"score":[[6,1],[7,5],[0,0]]},{"score":[[6,-1],[6,1],[0,0]]},
+        {"score":[[6,"2"],[6,1],[0,0]]},{"score":[[6,1],[6,1.3],[0,0]]},{"score":[[6,0],[6,3],[0,0,0]]},
+        {"score":[[5,5],[1,0],[0,0]]},{"score":[[6,0],[3,1],[1,0]]},{"score":[[6,0],[6,5],[7,1]]},
+        {"score":[[6,3],[4,6],[7,"5"]]},{"score":[[6,1],[0,6],[8,5]]},{"score":[[6,0],[5,6],[998,1000]]}
+      ]') loop
+        if not pg_temp.finals_denied('finish',bad,rev) or not pg_temp.finals_denied('score',bad,rev) then
+          raise exception 'Invalid score accepted: %',bad;
+        end if;
+      end loop;
     end if;
-    first_side:=case when i=1 then 'red' else 'blue' end;
+    for score in select value from jsonb_array_elements(
+      case when i=3 then '[[[6,4],[5,6],[0,0]],[[6,4],[5,6],[6,6]],[[6,4],[5,6],[7,6]],[[6,4],[5,6],[8,7]]]'::jsonb
+           when i=1 then '[[[5,3],[0,0],[0,0]],[[6,3],[0,0],[0,0]],[[6,3],[5,5],[0,0]]]'::jsonb
+           else '[]'::jsonb end
+    ) loop
+      if not pg_temp.finals_denied('finish',jsonb_build_object('score',score),rev) then raise exception 'Premature finish'; end if;
+      s:=public.ilhafinals_action('score',jsonb_build_object('score',score),rev,token);
+      rev:=rev+1;
+      if s#>'{matches,-1,score}' is distinct from score or s#>>'{matches,-1,finished}' is distinct from 'false'
+        or s is distinct from public.ilhafinals_public_state() then raise exception 'Live score failed'; end if;
+    end loop;
+    score:=scores->(i-1);
+    if not pg_temp.finals_denied('score',jsonb_build_object('score',score),rev) then raise exception 'Final result saved as live'; end if;
+    s:=public.ilhafinals_action('finish',jsonb_build_object('score',score),rev,token);
+    rev:=rev+1;
+    if s#>'{matches,-1,score}' is distinct from score or s#>>'{matches,-1,finished}' is distinct from 'true'
+      or not pg_temp.finals_denied('clear','{}',rev) or not pg_temp.finals_denied('score','{"score":[[0,0],[0,0],[0,0]]}',rev)
+      or not pg_temp.finals_denied('finish',jsonb_build_object('score',score),rev) then raise exception 'Closed result mutated'; end if;
+    if i=1 then
+      -- Red wins the corrected match in the tie-break despite losing 6 to 11 on games.
+      if not pg_temp.finals_denied('correct','{"score":[[6,0],[5,6],[6,7]]}',rev)
+        or not pg_temp.finals_denied('correct',jsonb_build_object('score',corrected),rev-1,'40001') then
+        raise exception 'Incomplete or stale correction accepted';
+      end if;
+      s:=public.ilhafinals_action('correct',jsonb_build_object('score',corrected),rev,token);
+      rev:=rev+1;
+      if s#>'{matches,-1,score}' is distinct from corrected or s#>>'{matches,-1,finished}' is distinct from 'true' then
+        raise exception 'Correction not saved';
+      end if;
+    end if;
+    first_side:=case when i in (1,4) then 'red' else 'blue' end;
   end loop;
   if not pg_temp.finals_denied('lineup','{"team":"blue","players":[0,1]}',rev)
-    or jsonb_array_length(s->'matches')<>9 or (s->>'revision')::bigint<>rev
+    or jsonb_array_length(s->'matches')<>7 or (s->>'revision')::bigint<>rev
     or s is distinct from public.ilhafinals_public_state() then raise exception 'Tournament did not close'; end if;
   foreach side in array array['blue','red'] loop
-    for slot in 0..5 loop
-      if (select count(*) from jsonb_array_elements(s->'matches') m where (m->side) @> to_jsonb(slot))<>3 then
+    for slot in 0..6 loop
+      if (select count(*) from jsonb_array_elements(s->'matches') m where (m->side) @> to_jsonb(slot))<>2 then
         raise exception 'Wrong appearance count';
       end if;
     end loop;
@@ -198,6 +228,6 @@ begin
   end if;
 end $$;
 
-select pass('Ilha Finals: private first lineup, PIN-only sessions, revisions, results and three different partners per roster slot');
+select pass('Ilha Finals: private first lineup, PIN-only sessions, revisions, two sets, tie-breaks and two different partners per roster slot');
 select * from finish();
 rollback;
