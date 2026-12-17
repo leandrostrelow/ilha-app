@@ -1,4 +1,4 @@
-import { EDITIONS, games, needsTieBreak, nextTeam, options, summary, validateLive, validateResult, winner } from './model.js';
+import { EDITIONS, nextTeam, options, summary, validateLive, validateResult, winner } from './model.js';
 import { createSession } from './session.js';
 import { createScreenAwake } from '/lagercup/screen-awake.js';
 
@@ -7,8 +7,8 @@ const teams = ['blue', 'red'];
 // Os identificadores do placar são estáveis, mesmo quando as equipes mudam de cor.
 const edition = document.documentElement.dataset.edition;
 const config = EDITIONS[edition];
-const { title, teams: TEAMS, path, matchCount, playerLimit, twoSets, captains } = config;
-const setNames = ['1º set', '2º set', 'Tie-break'];
+const { title, teams: TEAMS, path, matchCount, playerLimit, bonusPoints, captains } = config;
+const bonusButton = $('beer-bonus');
 const { leave, readBoard, saveAction, unlock } = createSession(edition);
 const number = n => String(n).padStart(2, '0');
 const tv = new URLSearchParams(location.search).get('tv') === '1';
@@ -38,6 +38,13 @@ function message(text) {
 
 function renderPoints(stats) {
   $('status').textContent = stats.champion ? `Campeã · Equipe ${title[stats.champion]}` : 'Placar geral';
+  if (bonusButton) {
+    const awarded = board?.bonus?.team;
+    bonusButton.hidden = !admin || !board || tv;
+    bonusButton.textContent = awarded ? 'Editar BEER SCORE' : 'BEER SCORE +3';
+    $('bonus-credit').hidden = !awarded;
+    $('bonus-credit').textContent = awarded ? `BEER SCORE · +${bonusPoints} ${title[awarded]}` : '';
+  }
   const side = team => {
     const { games, wins, points } = stats[team];
     return `<div class="side ${team}">
@@ -72,6 +79,10 @@ function matchView(stats, current, matches) {
   if (!board) return '<h2>Carregando confronto…</h2>';
   const correct = admin && !current && stats.completed
     ? `<button class="link" data-action="correct">Corrigir jogo ${number(stats.completed)}</button>` : '';
+  if (stats.completed === matchCount && !stats.champion) {
+    return `<span class="label">Resultado final</span><h2>Empate geral</h2>
+      <p>${stats.blue.points} pontos e ${stats.blue.wins} vitórias para cada equipe.</p>${correct}`;
+  }
   if (stats.champion) {
     const tied = stats.blue.points === stats.red.points;
     return `<span class="label">Resultado final</span><h2 class="champion ${stats.champion}">Equipe ${title[stats.champion]}</h2>
@@ -80,11 +91,8 @@ function matchView(stats, current, matches) {
   const active = !!current?.startedAt;
   const first = stats.completed === 0;
   const turn = nextTeam(matches, config);
-  const stage = active && twoSets
-    ? needsTieBreak(current.score) ? 2 : current.score[0].includes(6) ? 1 : 0
-    : null;
-  const liveScore = stage === null ? current?.score : current.score[stage];
-  const state = active ? (twoSets ? setNames[stage] : 'Em quadra') : !turn ? 'Duplas definidas' : first ? 'Às cegas' : 'Escalação';
+  const tieBreak = edition === 'masc' && active && current.score.every(value => value === 5);
+  const state = active ? (tieBreak ? 'Tie-break' : 'Em quadra') : !turn ? 'Duplas definidas' : first ? 'Às cegas' : 'Escalação';
   const pair = (team, i) => {
     const ready = current?.[team+'Ready'];
     const players = current?.[team];
@@ -95,12 +103,11 @@ function matchView(stats, current, matches) {
     else if (eligible && !tv) content = `<button class="btn pick" data-action="lineup" data-team="${team}">Escalar ${title[team]}</button>`;
     else content = `<strong class="waiting">${eligible ? 'A definir' : 'Aguardando a vez'}</strong>`;
     return `<div class="duo ${team}"><span class="label">${title[team]}</span>${content}</div>
-      <b class="games">${active ? liveScore[i] : '–'}</b>`;
+      <b class="games">${active ? current.score[i] : '–'}</b>`;
   };
   let instruction;
-  if (active) instruction = stage === 2
-    ? 'Até 7 pontos, com dois de diferença'
-    : twoSets ? 'Set até 6 games · Sem vantagem' : 'Primeira dupla a 6 games vence';
+  if (active) instruction = tieBreak ? 'Até 7 pontos, com dois de diferença'
+    : 'Primeira dupla a 6 games vence';
   else if (!turn) instruction = 'Tudo pronto para começar';
   else if (first) instruction = 'As duplas aparecem juntas após as duas confirmações.';
   else if (!current) instruction = `A ${title[turn]} venceu o jogo anterior e escala primeiro.`;
@@ -114,27 +121,16 @@ function matchView(stats, current, matches) {
     <div class="court">
       ${pair('blue',0)}<span class="cross">×</span>${pair('red',1)}
     </div>
-    ${stage > 0 ? setResults(current.score, stage) : ''}
     <div class="guidance">${controls}${clear}${correct}</div>
     <div class="awards"><span>1 ponto por game</span><b>+3 pela vitória</b></div>`;
-}
-
-function setResults(score, length) {
-  const cells = score.slice(0, length).map(([a,b], i) => {
-    const label = i === 2 ? 'TB' : setNames[i];
-    return `<span aria-label="${setNames[i]} ${a} a ${b}"><small>${label}</small>
-      <b class="${a>b ? 'blue' : ''}">${a}</b> × <b class="${b>a ? 'red' : ''}">${b}</b></span>`;
-  });
-  return `<div class="set-results">${cells.join('')}</div>`;
 }
 
 function historyView(matches, stats) {
   $('total').textContent = `${stats.completed} de ${matchCount} encerrados`;
   const rows = matches.filter(m => m.finished).map((m, i) => {
-    const [a,b] = games(m.score);
+    const [a,b] = m.score;
     const won = winner(m.score);
-    const result = twoSets ? setResults(m.score, needsTieBreak(m.score) ? 3 : 2)
-      : `<div class="final"><b class="blue ${a>b ? 'won' : ''}">${a}</b> × <b class="red ${b>a ? 'won' : ''}">${b}</b></div>`;
+    const result = `<div class="final"><b class="blue ${a>b ? 'won' : ''}">${a}</b> × <b class="red ${b>a ? 'won' : ''}">${b}</b></div>`;
     return `<div class="row"><span class="no">${number(i+1)}</span>
       <div class="result blue ${won==='blue' ? 'won' : ''}">${names(m.blue,'blue')}<small>+${a+(won==='blue'?3:0)} pts</small></div>
       ${result}
@@ -145,7 +141,7 @@ function historyView(matches, stats) {
 
 function render() {
   const matches = board?.matches ?? [];
-  const stats = summary(matches, config);
+  const stats = summary(matches, config, board?.bonus);
   const current = matches[stats.completed];
   renderPoints(stats);
   for (const team of teams) roster(team, stats, current);
@@ -159,7 +155,8 @@ function update(snapshot) {
   if (!snapshot || !Array.isArray(snapshot.matches) || !Number.isInteger(snapshot.revision)) {
     throw new Error('Não foi possível ler o placar.');
   }
-  if (twoSets && snapshot.matches.some(m => !Array.isArray(m.score?.[0]))) {
+  if (snapshot.matches.some(m => m.finished ? validateResult(m.score, config) : validateLive(m.score, config)) ||
+      (snapshot.bonus && (!bonusPoints || !teams.includes(snapshot.bonus.team)))) {
     throw new Error('Formato de placar incompatível.');
   }
   if (!board || snapshot.revision > board.revision) {
@@ -214,13 +211,25 @@ function showEditor(action, team) {
        <span>${p.name}${captains?.[team] === p.id ? ' (C)' : ''}</span><small></small><b>${p.count}/${playerLimit}</b></label>`).join('')}</div>
        <p id="lineup-info" role="status"></p>`;
     label = 'Confirmar dupla';
+  } else if (action === 'bonus') {
+    if (!admin || !board || !bonusPoints) return;
+    const previous = board.bonus?.team;
+    heading = 'BEER SCORE · +3 pontos';
+    const explanation = previous ? `A equipe ${title[previous]} já recebeu o bônus. Você pode transferir ou remover os 3 pontos.` :
+      'Confira o ranking na TV do bar e escolha a equipe do atleta em primeiro lugar. O bônus vale uma única vez no torneio.';
+    const choices = teams.map(t => `<label class="${t}">
+      <input type="radio" name="bonus" value="${t}" ${previous === t ? 'checked' : ''}>
+      <span>Equipe ${title[t]}</span><b>+3</b></label>`);
+    if (previous) choices.push('<label><input type="radio" name="bonus" value="remove"><span>Remover bônus</span></label>');
+    body = `<p>${explanation}</p><div class="bonus-options">${choices.join('')}</div>`;
+    label = 'Confirmar bônus';
   } else if (action === 'clear') {
     heading = 'Refazer escalação?';
     body = '<p>As escolhas deste jogo serão apagadas para as duas equipes. Os resultados anteriores serão mantidos.</p>';
     label = 'Refazer escalação';
   } else if (action === 'score' || action === 'correct') {
     heading = `${action === 'correct' ? 'Corrigir' : 'Placar'} · Jogo ${number(matches.length)}`;
-    body = twoSets ? setEditor(last) : teams.map((t,i) => `<fieldset class="${t}"><legend>${title[t]} · ${names(last[t], t)}</legend>
+    body = teams.map((t,i) => `<fieldset class="${t}"><legend>${title[t]} · ${names(last[t], t)}</legend>
       <div>${[0,1,2,3,4,5,6].map(value => `<label><input type="radio" name="${t}" value="${value}" ${last.score[i] === value ? 'checked' : ''}><span>${value}</span></label>`).join('')}</div>
       </fieldset>`).join('') + '<p id="score-info"></p>';
     label = 'Salvar placar';
@@ -237,51 +246,19 @@ function selected() {
   return [...$('fields').querySelectorAll('input[name="player"]:checked')].map(el => Number(el.value));
 }
 
-function setEditor(match) {
-  const labels = teams.map(t => `<div class="${t}"><b>${title[t]}</b>${names(match[t], t, true)}</div>`);
-  const rows = setNames.map((set, i) => {
-    const inputs = teams.map((team, side) => {
-      const name = `${team}${i}`;
-      const label = `${title[team]}, ${set}`;
-      return `<div class="stepper ${team}">
-        <button type="button" data-input="${name}" data-step="-1" aria-label="Diminuir ${label}">−</button>
-        <input name="${name}" type="number" inputmode="numeric" min="0" max="${i===2 ? 999 : 6}"
-          aria-label="${label}" required value="${match.score[i][side]}">
-        <button type="button" data-input="${name}" data-step="1" aria-label="Aumentar ${label}">+</button>
-      </div>`;
-    });
-    return `<div class="set-row"${i===2 ? ' id="tie-row"' : ''}>${inputs[0]}<b>${set}</b>${inputs[1]}</div>`;
-  });
-  return `<div class="set-teams">${labels.join('')}</div>${rows.join('')}<p id="score-info" role="status"></p>`;
-}
-
 function score() {
-  const input = name => $('form').elements.namedItem(name);
-  if (!twoSets) return teams.map(t => Number(input(t).value));
-  const values = setNames.map((_, i) => teams.map(team => input(team+i).valueAsNumber));
-  if (!needsTieBreak(values)) values[2] = [0,0];
-  return values;
+  return teams.map(t => Number($('form').elements.namedItem(t).value));
 }
 
 function validateScoreEditor(action) {
   const values = score();
-  const tie = twoSets && needsTieBreak(values);
-  if (twoSets) {
-    $('tie-row').hidden = !tie;
-    for (const input of $('tie-row').querySelectorAll('input')) input.disabled = !tie;
-    for (const button of $('fields').querySelectorAll('[data-input]')) {
-      const input = $('form').elements.namedItem(button.dataset.input);
-      const min = button.dataset.step === '-1';
-      button.disabled = busy || input.valueAsNumber === Number(min ? input.min : input.max);
-    }
-  }
   const resultError = validateResult(values, config);
   const final = !resultError;
   const error = final ? '' : action === 'correct' ? resultError : validateLive(values, config);
-  const [a,b] = games(values);
+  const [a,b] = values;
   const side = winner(values);
-  const hint = tie ? 'Tie-break até 7 pontos, com dois de diferença.'
-    : twoSets ? 'Dois sets até 6 games. Em 5 × 5, o próximo game decide.'
+  const hint = edition === 'masc' && values.every(value => value === 5)
+    ? 'Tie-break até 7 pontos, com dois de diferença. Marque 6 para a dupla vencedora.'
     : 'Salve a parcial ou marque 6 para encerrar o jogo.';
   $('score-info').textContent = error || (final
     ? `${title[side]} vence · ${title.blue} +${a+(side==='blue'?3:0)} pts · ${title.red} +${b+(side==='red'?3:0)} pts`
@@ -326,6 +303,11 @@ function validate() {
   let invalid = false;
   if (action === 'lineup') {
     invalid = !validateLineup();
+  } else if (action === 'bonus') {
+    const choice = $('form').elements.bonus.value;
+    invalid = !choice || choice === board.bonus?.team;
+    $('submit').textContent = choice === 'remove' ? 'Remover os 3 pontos'
+      : !invalid ? `Confirmar +3 para ${title[choice]}` : 'Confirmar bônus';
   } else if (action === 'score' || action === 'correct') {
     invalid = !validateScoreEditor(action);
   }
@@ -365,15 +347,7 @@ async function send(action,payload,revision) {
   }
 }
 
-$('fields').addEventListener('click', event => {
-  const button = event.target.closest('button[data-input]');
-  if (busy || !button) return;
-  const input = $('form').elements.namedItem(button.dataset.input);
-  input.stepUp(Number(button.dataset.step));
-  validate();
-});
 $('form').addEventListener('input', () => {
-  if (twoSets && (edit?.action === 'score' || edit?.action === 'correct')) validate();
   if (edit?.action === 'pin') $('error').hidden = true;
 });
 $('form').addEventListener('change', validate);
@@ -405,6 +379,11 @@ $('form').addEventListener('submit', async event => {
     if (!validateLineup()) return;
     return send(action,{ team, players:selected() },revision);
   }
+  if (action === 'bonus') {
+    const choice = $('form').elements.bonus.value;
+    if (!admin || !bonusPoints || !choice || choice === board.bonus?.team) return;
+    return choice === 'remove' ? send('clear_bonus',{},revision) : send('bonus',{team:choice},revision);
+  }
   if (action === 'clear') return send(action,{},revision);
   if (!validateScoreEditor(action)) return;
   const values = score();
@@ -423,6 +402,7 @@ $('match').addEventListener('click', event => {
   const button = event.target.closest('button[data-action]');
   if (button) void open(button.dataset.action, button.dataset.team);
 });
+if (bonusButton) bonusButton.onclick = () => open('bonus');
 $('retry').onclick = refresh;
 document.addEventListener('visibilitychange', () => { if (!document.hidden) void refresh(); });
 render();
