@@ -48,6 +48,7 @@ em,.when svg,.champion,.awards b {font-style:normal;color:var(--accent)}
 .tools {gap:9px}
 .btn {justify-content:center;gap:9px;min-height:44px;background:#ffffef0c;border:1px solid #f4f6dd36;border-radius:10px;font-size:15px;font-weight:700;padding:0 17px}
 .btn.enabled {color:var(--accent);border-color:#d4fa2670}
+#fullscreen.enabled .expand,#fullscreen:not(.enabled) .shrink {display:none}
 .btn.primary {background:var(--accent);border-color:transparent;color:var(--ink);min-width:165px;font-weight:800}
 .blue {--tone:#ff9749;--bg:var(--left)}
 .red {--tone:var(--accent);--bg:var(--accent)}
@@ -189,10 +190,20 @@ fieldset input:focus-visible+span {outline:2px solid var(--accent)}
   .side h2 {font-size:4.3vw}
   .side b {font-size:11.5vw}
 }
+@media(min-width:651px) and (max-width:1439px){
+  [data-edition="masc"] .top,[data-edition="masc"] .when {gap:8px}
+  [data-edition="masc"] .tools {gap:6px}
+  [data-edition="masc"] .tools .btn {font-size:14px;padding-inline:7px;gap:6px}
+  [data-edition="masc"] .brand {gap:10px}
+  [data-edition="masc"] .brand>div {padding-left:10px}
+}
+@media(min-width:651px) and (max-width:1199px){
+  [data-edition="masc"] .brand img {width:clamp(72px,8vw,90px)}
+}
 @media(min-width:651px) and (max-width:1100px){
   .tools .btn {font-size:14px;padding-inline:10px}
-  .tools #television {width:44px;padding:0}
-  .tools #television span {position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+  .tools :is(#television,#fullscreen) {width:44px;padding:0}
+  .tools :is(#television,#fullscreen) span {position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
 }
 @media(max-width:920px){
   .top {flex-wrap:wrap;gap:12px}
@@ -219,6 +230,10 @@ fieldset input:focus-visible+span {outline:2px solid var(--accent)}
   .tools {gap:6px}
   .tools .btn {padding:0;width:38px;min-height:38px}
   .tools span {position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+  [data-edition="masc"] .top {justify-content:center;row-gap:10px}
+  [data-edition="masc"] .tools {order:4;width:100%}
+  [data-edition="masc"] .tools .btn {flex:1;min-height:42px;font-size:clamp(12px,3.3vw,15px);gap:4px}
+  [data-edition="masc"] .tools span {position:static;clip-path:none;width:auto;height:auto;line-height:1.15}
   .when {justify-content:center;white-space:nowrap;gap:5px}
   .when time,.when small {font-size:clamp(11px,3.3vw,15px)}
   .when small {margin-left:5px}
@@ -287,7 +302,7 @@ fieldset input:focus-visible+span {outline:2px solid var(--accent)}
   .tv .brand p {font-size:1.45vh}
   .tv .brand img {width:13vh}
   .tv .when time {font-size:2.2vh}
-  .tv .when small,.tv .tools a {font-size:1.9vh}
+  .tv .when small,.tv .tools .btn {font-size:1.9vh}
   .tv .hero {padding:1.4vh 0}
   .tv .board-label,.tv .progress {font-size:1.8vh}
   .tv .side b {font-size:min(14.4vh,10vw)}

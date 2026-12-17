@@ -36,6 +36,34 @@ function message(text) {
   noticeTimer = setTimeout(() => { $('notice').hidden = true; }, 5000);
 }
 
+const fullscreen = $('fullscreen');
+if (fullscreen) {
+  const root = document.documentElement;
+  const active = () => Boolean(document.fullscreenElement || document.webkitFullscreenElement);
+  const syncFullscreen = () => {
+    const label = active() ? 'Sair da tela cheia' : 'Tela cheia';
+    fullscreen.classList.toggle('enabled', active());
+    fullscreen.title = label;
+    fullscreen.querySelector('span').textContent = label;
+  };
+  const unavailable = () => message('Use a opção de tela cheia do navegador neste dispositivo.');
+  fullscreen.onclick = async () => {
+    const exit = active();
+    const toggle = exit ? document.exitFullscreen || document.webkitExitFullscreen
+      : root.requestFullscreen || root.webkitRequestFullscreen;
+    if (!toggle) return unavailable();
+    try {
+      await toggle.call(exit ? document : root);
+    } catch {
+      unavailable();
+    }
+  };
+  document.addEventListener('fullscreenchange', syncFullscreen);
+  document.addEventListener('webkitfullscreenchange', syncFullscreen);
+  document.addEventListener('webkitfullscreenerror', unavailable);
+  syncFullscreen();
+}
+
 function renderPoints(stats) {
   $('status').textContent = stats.champion ? `Campeã · Equipe ${title[stats.champion]}` : 'Placar geral';
   if (bonusButton) {
