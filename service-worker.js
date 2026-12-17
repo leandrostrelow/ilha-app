@@ -1,5 +1,5 @@
 const CACHE_PREFIX = 'ilha-play-v';
-const CACHE_NAME = 'ilha-play-v2026-12-17.0439';
+const CACHE_NAME = 'ilha-play-v2026-12-17.0440';
 const CORE_ASSETS = [
   '/',
   '/index.html',
